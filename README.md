@@ -154,6 +154,19 @@ Revoking a key does not delete its rooms; `close` does.
 
 ## Development
 
+After cloning, make sure `CLAUDE.md` is still a symlink to `AGENTS.md`:
+
+```bash
+ln -sf AGENTS.md CLAUDE.md
+```
+
+Git restores the symlink on Linux/macOS, but on Windows or with
+`core.symlinks=false` it is checked out as a plain copy of `AGENTS.md`.
+Committing that copy makes the two files drift, and agents then read stale
+instructions. Keep one source (`AGENTS.md`) and the symlink.
+
+See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Tests:
+
 See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Tests:
 
 ```bash

@@ -69,6 +69,9 @@ bash tests/smoke.sh            # 本地端到端冒烟
 npx wrangler deploy            # 发布
 ```
 
+- `CLAUDE.md` 是指向 `AGENTS.md` 的软链，只维护一份真相源。新 clone（或 Windows /
+  `core.symlinks=false` 下被检出成普通文件）后，编辑前先
+  `ln -sf AGENTS.md CLAUDE.md` 恢复软链。
 - `src/index.ts` 路由与鉴权
 - `src/room.ts` Room DO（消息、WebSocket、回放）
 - `src/admin.ts` Admin DO（key、房间索引）

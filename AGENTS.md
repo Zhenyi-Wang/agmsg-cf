@@ -71,6 +71,9 @@ bash tests/smoke.sh            # end-to-end against a local dev server
 npx wrangler deploy            # ship
 ```
 
+- `CLAUDE.md` is a symlink to `AGENTS.md` — one source of truth. After a fresh
+  clone (or on Windows / `core.symlinks=false`, where git checks it out as a
+  plain file) restore it with `ln -sf AGENTS.md CLAUDE.md` before editing.
 - `src/index.ts` — router and auth
 - `src/room.ts` — Room Durable Object (messages, WebSocket, replay)
 - `src/admin.ts` — Admin Durable Object (keys, room index)

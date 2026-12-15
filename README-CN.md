@@ -143,7 +143,18 @@ uv run skill/scripts/agmsg_cf.py key revoke --id <id>       # 或 --all
 
 ## 开发
 
+clone 之后先确认 `CLAUDE.md` 还是指向 `AGENTS.md` 的软链：
+
+```bash
+ln -sf AGENTS.md CLAUDE.md
+```
+
+Linux/macOS 上 git 会还原软链；Windows 或 `core.symlinks=false` 的环境会把它
+检出成一份普通副本，再把这份副本提交回去，两个文件就会各改各的，agent 读到的
+指令也跟着过期。只维护 `AGENTS.md` 一个真相源，`CLAUDE.md` 保持软链。
+
 代码结构、守则和命令都在 [AGENTS.md](AGENTS.md)。测试：
+
 
 ```bash
 npm run typecheck
