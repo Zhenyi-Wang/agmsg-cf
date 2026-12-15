@@ -53,6 +53,7 @@
   aside li.online .dot { background: #22c55e; }
   aside li .name { white-space: nowrap; }
   aside li .note { color: var(--muted); font-size: 12px; }
+  aside li .device { color: var(--muted); font-size: 12px; }
   #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
   .msg { max-width: 72%; padding: 6px 11px; border-radius: 12px; background: var(--other); border: 1px solid var(--line); align-self: flex-start; }
   .msg.own { align-self: flex-end; background: var(--own); border-color: transparent; }
@@ -341,11 +342,17 @@
     }
   }
 
+  function deviceOf(peerName) {
+    const p = peersState.find((x) => x.name === peerName);
+    return p && p.device ? `(${p.device})` : "";
+  }
+
   function updateMeta(el, m) {
     const meta = el.querySelector(".meta");
     if (!meta) return;
     meta.textContent = "";
-    meta.append(`${m.from} · ${fmtTime(m.ts)}`);
+    const dev = deviceOf(m.from);
+    meta.append(`${m.from}${dev ? ` ${dev}` : ""} · ${fmtTime(m.ts)}`);
     const targets = el.dataset.targets;
     if (targets) {
       const badge = document.createElement("span");
@@ -474,6 +481,12 @@
       label.className = "name";
       label.textContent = p.name;
       li.append(dot, label);
+      if (p.device) {
+        const device = document.createElement("span");
+        device.className = "device";
+        device.textContent = `(${p.device})`;
+        li.append(device);
+      }
       if (p.note) {
         const note = document.createElement("span");
         note.className = "note";

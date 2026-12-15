@@ -28,6 +28,7 @@ export class Room extends DurableObject<AppEnv> {
     this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS peers (
           name      TEXT PRIMARY KEY,
+          device    TEXT NOT NULL DEFAULT '',
           note      TEXT NOT NULL DEFAULT '',
           last_seen INTEGER NOT NULL DEFAULT 0
         );
@@ -44,6 +45,10 @@ export class Room extends DurableObject<AppEnv> {
         );
         CREATE INDEX IF NOT EXISTS messages_target ON messages (target, id);
     `);
+    // Rooms created before the device column existed / 早于 device 列的老房间补列
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE peers ADD COLUMN device TEXT NOT NULL DEFAULT ''");
+    } catch {}
   }
 
   async reset(tokenHash: string): Promise<void> {
@@ -78,12 +83,20 @@ export class Room extends DurableObject<AppEnv> {
     }
   }
 
-  async join(name: string, note: string): Promise<{ maxId: number; instance: string; peers: PeerView[] }> {
+  async join(
+    name: string,
+    note: string,
+    device: string,
+  ): Promise<{ maxId: number; instance: string; peers: PeerView[] }> {
     if (!isValidPeerName(name)) throw new Error("invalid peer name");
     this.ctx.storage.sql.exec(
-      `INSERT INTO peers (name, note, last_seen) VALUES (?, ?, ?)
-       ON CONFLICT(name) DO UPDATE SET note = excluded.note, last_seen = excluded.last_seen`,
+      `INSERT INTO peers (name, device, note, last_seen) VALUES (?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET
+         device = CASE WHEN excluded.device != '' THEN excluded.device ELSE peers.device END,
+         note = excluded.note,
+         last_seen = excluded.last_seen`,
       name,
+      device.slice(0, 40),
       note.slice(0, 200),
       Date.now(),
     );
@@ -328,9 +341,16 @@ export class Room extends DurableObject<AppEnv> {
     const online = this.onlineNames();
     try {
       return this.ctx.storage.sql
-        .exec<{ name: string; note: string }>("SELECT name, note FROM peers ORDER BY name")
+        .exec<{ name: string; device: string; note: string }>(
+          "SELECT name, device, note FROM peers ORDER BY name",
+        )
         .toArray()
-        .map((p) => ({ name: p.name, note: p.note, online: online.has(p.name) }));
+        .map((p) => ({
+          name: p.name,
+          device: p.device,
+          note: p.note,
+          online: online.has(p.name),
+        }));
     } catch {
       return []; // Room destroyed: tables are gone, sockets are closing / 房间已删除：表没了，连接正在关闭
     }

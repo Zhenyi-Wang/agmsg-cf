@@ -1,6 +1,6 @@
 {
   "name": "agmsg-cf",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "private": true,
   "type": "module",
   "description": "Cross-host async chat rooms for AI CLIs and humans, on Cloudflare Workers + Durable Objects",

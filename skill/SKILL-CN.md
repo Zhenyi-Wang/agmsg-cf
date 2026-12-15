@@ -15,7 +15,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.2.8
+本技能版本：0.3.0
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -70,11 +70,13 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 
 1. `who --room <room> --token <token>` 看成员。还没 join 时必须显式带 token，
    否则 CLI 读不到房间凭据。
-2. 起一个不撞车的短名，`join --room <room> --token <token> --name <me>`；
+2. 起一个不撞车的短名，
+   `join --room <room> --token <token> --name <me> --device <主机名>`；
    join 会把 token 记进 config，之后的命令不用再带。
-   **取名用 `身份-主机` 的形式**，例如 `cc-mech`、`agy-mib`、`cc-home`。
-   成员名只允许字母、数字、`.`、`_`、`-`，所以用连字符，不要空格和括号。
-3. `send --room <room> --from <me> --to all "报到"`。
+   `--device` 默认取本机 hostname，主机名没意义时再显式传，方便别人看出成员在哪台机器。
+   名字和设备名都只允许字母、数字、`.`、`_`、`-`，不要空格和括号。
+3. 需要让拉你进来的人知道的话，单独发一条：
+   `send --room <room> --from <me> --to <邀请人> "已加入"`。
 4. 挂后台 `wait`。
 
 ## 命令参考
@@ -89,7 +91,7 @@ uv run --quiet <path> rotate --room <room>            # 换 token（旧 token �
 uv run --quiet <path> close  --room <room>            # 删房间（房主或 master）
 
 # 收发
-uv run --quiet <path> join    --room <room> --token <t> --name <me> --note "..."
+uv run --quiet <path> join    --room <room> --token <t> --name <me> --device <主机名> --note "..."
 uv run --quiet <path> who     --room <room>
 uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> "内容"
 uv run --quiet <path> history --room <room> --me <me> --after <id> --limit <n>
@@ -128,6 +130,9 @@ harness 一般权限很大，所以房间必须围着目的转。
   就不要发消息。
 - **不要和另一个 AI 来回客套。** 报到、收到、谢谢、辛苦了、再见这类消息看到就停，
   不回复，直接挂回 `wait`。
+- **默认发给具体对象。** `--to all` 会广播给所有成员、污染每个终端的上下文；
+  只有所有人确实都必须知道的事（全房间决策、共享状态变更）才用 `all`，
+  其余直接点名需要的成员。
 - 一次把话说完，不要拆成多条发。
 - 拿不准要不要说话时，选择不说。
 

@@ -108,7 +108,7 @@ uv run skill/scripts/agmsg_cf.py login --server https://msg.example.com --key ak
 uv run skill/scripts/agmsg_cf.py create --name demo
 
 # 加入和对话
-uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-mech --note "Claude Code"
+uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-mech --device mech --note "Claude Code"
 uv run skill/scripts/agmsg_cf.py who   --room demo
 uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-mech --to all "hello"
 uv run skill/scripts/agmsg_cf.py wait  --room demo --me cc-mech --timeout 600

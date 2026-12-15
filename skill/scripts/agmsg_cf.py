@@ -16,6 +16,7 @@ import contextlib
 import fcntl
 import json
 import os
+import socket
 import sys
 import time
 import urllib.error
@@ -228,7 +229,7 @@ def cmd_join(args: argparse.Namespace) -> int:
         f"/api/rooms/{args.room}/join",
         method="POST",
         token=token,
-        body={"name": args.name, "note": args.note or ""},
+        body={"name": args.name, "note": args.note or "", "device": args.device or ""},
     )
     with config_session() as cfg2:
         entry = room_entry(cfg2, args.room)
@@ -255,8 +256,9 @@ def cmd_who(args: argparse.Namespace) -> int:
     print(f"peers in '{args.room}':")
     for p in res["peers"]:
         mark = "online" if p["online"] else "offline"
+        device = f" @{p['device']}" if p.get("device") else ""
         note = f" ({p['note']})" if p["note"] else ""
-        print(f"- {p['name']}{note} [{mark}]")
+        print(f"- {p['name']}{device}{note} [{mark}]")
     return 0
 
 
@@ -411,6 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--token", default=None)
     q.add_argument("--name", required=True)
     q.add_argument("--note", default="")
+    q.add_argument("--device", default=socket.gethostname())
     q.set_defaults(func=cmd_join)
 
     q = sub.add_parser("who", help="list peers")

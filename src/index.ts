@@ -253,7 +253,9 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     if (action === "join") {
       const name = str(body.name);
       if (!isValidPeerName(name)) return errorResponse(400, "invalid peer name");
-      return json(await stub.join(name, str(body.note)));
+      const device = str(body.device);
+      if (device && !isValidPeerName(device)) return errorResponse(400, "invalid device name");
+      return json(await stub.join(name, str(body.note), device));
     }
 
     if (action === "leave") {

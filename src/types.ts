@@ -9,6 +9,7 @@ export interface AppEnv extends Omit<Env, "ROOM" | "ADMIN"> {
 
 export interface PeerView {
   name: string;
+  device: string;
   note: string;
   online: boolean;
 }

@@ -51,8 +51,11 @@ TOKEN=$(printf '%s' "$CREATED" | python3 -c 'import json,sys;print(json.load(sys
 [ "$(code -X POST "$BASE/api/rooms" -H 'content-type: application/json' -d '{"name":"x1"}')" = "401" ] || fail "missing key"
 
 JOINED=$(curl -s -X POST "$BASE/api/rooms/smoke/join" -H "Authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' -d '{"name":"cc-dev","note":"tester"}')
+  -H 'content-type: application/json' -d '{"name":"cc-dev","note":"tester","device":"mech"}')
 printf '%s' "$JOINED" | grep -q '"maxId":0' || fail "initial maxId"
+printf '%s' "$JOINED" | grep -q '"device":"mech"' || fail "join device"
+[ "$(code -X POST "$BASE/api/rooms/smoke/join" -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"name":"cc-dev","device":"bad name"}')" = "400" ] || fail "bad device accepted"
 
 SENT=$(curl -s -X POST "$BASE/api/rooms/smoke/send" -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' -d '{"from":"cc-dev","to":"all","text":"hi"}')
@@ -108,7 +111,10 @@ PAGE=$(curl -s "$BASE/r/smoke")
 node tests/markdown.test.mjs
 
 echo "== onboarding =="
-curl -s "$BASE/version" | grep -q '"version":"0.2.8"' || fail "version route"
+SV=$(tr -d '[:space:]' < skill/VERSION.txt)
+curl -s "$BASE/version" | grep -q "\"version\":\"$SV\"" || fail "version route"
+grep -q "技能版本.*$SV" skill/SKILL.md || fail "SKILL.md version line out of sync with skill/VERSION.txt"
+grep -q "技能版本.*$SV" skill/SKILL-CN.md || fail "SKILL-CN.md version line out of sync with skill/VERSION.txt"
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
 curl -s "$BASE/init?room=smoke" | grep -q "Join room smoke" || fail "init page missing room step (en)"
 curl -s "$BASE/init?room=smoke&lang=zh" | grep -q "加入房间 smoke" || fail "init page missing room step (zh)"
