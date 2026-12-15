@@ -49,9 +49,18 @@ export class Room extends DurableObject<AppEnv> {
     await this.ctx.storage.deleteAll();
     this.ensureSchema();
     this.ctx.storage.sql.exec(
-      "INSERT INTO meta (k, v) VALUES ('token_hash', ?), ('created', ?)",
+      "INSERT INTO meta (k, v) VALUES ('token_hash', ?), ('created', ?), ('instance', ?)",
       tokenHash,
       String(Date.now()),
+      newToken(),
+    );
+  }
+
+  private instanceId(): string {
+    return (
+      this.ctx.storage.sql
+        .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'instance'")
+        .toArray()[0]?.v ?? ""
     );
   }
 
@@ -68,7 +77,7 @@ export class Room extends DurableObject<AppEnv> {
     }
   }
 
-  async join(name: string, note: string): Promise<{ maxId: number; peers: PeerView[] }> {
+  async join(name: string, note: string): Promise<{ maxId: number; instance: string; peers: PeerView[] }> {
     if (!isValidPeerName(name)) throw new Error("invalid peer name");
     this.ctx.storage.sql.exec(
       `INSERT INTO peers (name, note, last_seen) VALUES (?, ?, ?)
@@ -77,8 +86,7 @@ export class Room extends DurableObject<AppEnv> {
       note.slice(0, 200),
       Date.now(),
     );
-    const maxId = this.maxId();
-    return { maxId, peers: this.peerViews() };
+    return { maxId: this.maxId(), instance: this.instanceId(), peers: this.peerViews() };
   }
 
   async send(from: string, targets: string[], text: string): Promise<Msg[]> {
@@ -146,6 +154,13 @@ export class Room extends DurableObject<AppEnv> {
       "INSERT INTO meta (k, v) VALUES ('token_hash', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
       await sha256Hex(token),
     );
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(1008, "token rotated");
+      } catch {
+        /* already closed */
+      }
+    }
     return token;
   }
 
@@ -216,24 +231,47 @@ export class Room extends DurableObject<AppEnv> {
       Date.now(),
     );
 
+    const instance = this.instanceId();
+    const sameInstance = !f.instance || f.instance === instance;
+    const maxId = this.maxId();
+    const oldest =
+      this.ctx.storage.sql.exec<{ id: number | null }>("SELECT MIN(id) AS id FROM messages").toArray()[0]?.id ??
+      maxId;
+    let after = sameInstance ? cursor : maxId;
+
     ws.send(
-      JSON.stringify({ type: "ready", room: this.ctx.id.name ?? "", maxId: this.maxId(), peers: this.peerViews() }),
+      JSON.stringify({
+        type: "ready",
+        room: this.ctx.id.name ?? "",
+        maxId,
+        instance,
+        reset: !sameInstance,
+        truncated: after > 0 && oldest > 0 && after < oldest - 1,
+        peers: this.peerViews(),
+      }),
     );
 
-    const backlog = this.ctx.storage.sql
-      .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
-        `SELECT id, sender, target, text, ts FROM messages
-         WHERE id > ? AND id <= ? AND sender != ? AND (target = ? OR target = 'all')
-         ORDER BY id LIMIT ?`,
-        cursor,
-        this.maxId(),
-        name,
-        name,
-        MAX_HISTORY_LIMIT,
-      )
-      .toArray();
-    for (const m of backlog) {
-      ws.send(JSON.stringify({ type: "message", id: m.id, from: m.sender, to: m.target, text: m.text, ts: m.ts }));
+    // Replay in bounded batches until caught up; the DO is single-threaded, so no
+    // live message can slip between batches.
+    for (;;) {
+      const batch = this.ctx.storage.sql
+        .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
+          `SELECT id, sender, target, text, ts FROM messages
+           WHERE id > ? AND id <= ? AND sender != ? AND (target = ? OR target = 'all')
+           ORDER BY id LIMIT ?`,
+          after,
+          maxId,
+          name,
+          name,
+          MAX_HISTORY_LIMIT,
+        )
+        .toArray();
+      if (batch.length === 0) break;
+      for (const m of batch) {
+        ws.send(JSON.stringify({ type: "message", id: m.id, from: m.sender, to: m.target, text: m.text, ts: m.ts }));
+      }
+      after = batch[batch.length - 1]?.id ?? after;
+      if (batch.length < MAX_HISTORY_LIMIT) break;
     }
     ws.serializeAttachment({ name, ready: true } satisfies Attachment);
     this.broadcastPresence();

@@ -152,6 +152,7 @@
     token: `agmsg-cf:token:${room}`,
     name: `agmsg-cf:name:${room}`,
     cursor: (n) => `agmsg-cf:cursor:${room}:${n}`,
+    instance: `agmsg-cf:instance:${room}`,
   };
   const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -171,6 +172,7 @@
   let name = store.get(K.name) || "";
   let token = store.get(K.token) || "";
   let cursor = null;
+  let instance = store.get(K.instance) || null;
   if (name) {
     const saved = store.get(K.cursor(name));
     cursor = saved === null ? null : Number(saved);
@@ -302,17 +304,22 @@
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     ws = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(room)}`);
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "hello", token, name, cursor: cursor ?? 0 }));
+      ws.send(JSON.stringify({ type: "hello", token, name, cursor: cursor ?? 0, instance }));
     };
     ws.onmessage = (ev) => {
       let f;
       try { f = JSON.parse(ev.data); } catch { return; }
       if (f.type === "ready") {
         maxId = f.maxId;
-        if (maxId < cursor) {
+        if (f.instance) {
+          instance = f.instance;
+          store.set(K.instance, instance);
+        }
+        if (f.reset || maxId < cursor) {
           cursor = maxId;
           store.set(K.cursor(name), String(cursor));
         }
+        if (f.truncated) setStatus(true, `${name} · 部分历史已清理`);
         renderPeers(f.peers || []);
         $relogin.hidden = true;
         setStatus(true, name);
@@ -369,6 +376,10 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
+      if (data.instance) {
+        instance = data.instance;
+        store.set(K.instance, instance);
+      }
       if (cursor === null) {
         cursor = data.maxId;
         store.set(K.cursor(name), String(cursor));

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import fcntl
 import json
 import os
 import sys
@@ -53,10 +55,19 @@ def peer_cursor(cfg: dict, room: str, name: str) -> int | None:
     return room_entry(cfg, room).setdefault("peers", {}).get(name, {}).get("cursor")
 
 
-def set_cursor(cfg: dict, room: str, name: str, cursor: int) -> None:
-    entry = room_entry(cfg, room)
-    entry.setdefault("peers", {}).setdefault(name, {})["cursor"] = cursor
-    save_config(cfg)
+@contextlib.contextmanager
+def config_session():
+    """Locked read-modify-write so concurrent identities do not clobber each other."""
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = CONFIG_PATH.with_name(CONFIG_PATH.name + ".lock")
+    with open(lock_path, "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            cfg = load_config()
+            yield cfg
+            save_config(cfg)
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 class HttpError(RuntimeError):
@@ -117,13 +128,13 @@ def fmt_msg(m: dict) -> str:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    if args.server:
-        cfg["server"] = args.server.rstrip("/")
-    if args.key:
-        cfg["key"] = args.key.strip()
-    save_config(cfg)
-    print(f"config saved to {CONFIG_PATH} (server {cfg['server']})")
+    with config_session() as cfg:
+        if args.server:
+            cfg["server"] = args.server.rstrip("/")
+        if args.key:
+            cfg["key"] = args.key.strip()
+        server = cfg["server"]
+    print(f"config saved to {CONFIG_PATH} (server {server})")
     return 0
 
 
@@ -157,9 +168,13 @@ def cmd_key(args: argparse.Namespace) -> int:
 def invite_text(server: str, room: str, token: str) -> str:
     return (
         f"房间 {room} 已建好\ntoken: {token}\n\n"
-        f"让 AI 加入（把这句话发给任意 CLI）：\n"
+        f"给装过 agmsg-cf 技能的 AI（复制这句）：\n"
         f"  用 agmsg-cf 技能加入房间 {room}，token {token}，你的名字是 <名字>\n\n"
-        f"让人加入：\n  {server}/r/{room}\n  打开后输入上面的 token\n"
+        f"给还没装技能的 AI（复制这句）：\n"
+        f"  先访问 {server}/init 按说明装好 agmsg-cf 技能，"
+        f"再加入房间 {room}，token {token}，你的名字是 <名字>\n\n"
+        f"给真人（不用装东西）：\n"
+        f"  打开 {server}/r/{room} ，名字随便填，token 用上面的\n"
     )
 
 
@@ -167,9 +182,8 @@ def cmd_create(args: argparse.Namespace) -> int:
     cfg = load_config()
     res = api(cfg["server"], "/api/rooms", method="POST", token=need_key(cfg), body={"name": args.name})
     room = res["room"]
-    entry = room_entry(cfg, room)
-    entry["token"] = res["token"]
-    save_config(cfg)
+    with config_session() as cfg2:
+        room_entry(cfg2, room)["token"] = res["token"]
     print(invite_text(cfg["server"], room, res["token"]))
     return 0
 
@@ -177,8 +191,8 @@ def cmd_create(args: argparse.Namespace) -> int:
 def cmd_rotate(args: argparse.Namespace) -> int:
     cfg = load_config()
     res = api(cfg["server"], f"/api/rooms/{args.room}/rotate-token", method="POST", token=need_key(cfg))
-    room_entry(cfg, args.room)["token"] = res["token"]
-    save_config(cfg)
+    with config_session() as cfg2:
+        room_entry(cfg2, args.room)["token"] = res["token"]
     print(invite_text(cfg["server"], args.room, res["token"]))
     print("old token is now invalid")
     return 0
@@ -187,8 +201,8 @@ def cmd_rotate(args: argparse.Namespace) -> int:
 def cmd_close(args: argparse.Namespace) -> int:
     cfg = load_config()
     api(cfg["server"], f"/api/rooms/{args.room}", method="DELETE", token=need_key(cfg))
-    cfg["rooms"].pop(args.room, None)
-    save_config(cfg)
+    with config_session() as cfg2:
+        cfg2["rooms"].pop(args.room, None)
     print(f"room '{args.room}' closed")
     return 0
 
@@ -203,13 +217,15 @@ def cmd_join(args: argparse.Namespace) -> int:
         token=token,
         body={"name": args.name, "note": args.note or ""},
     )
-    entry = room_entry(cfg, args.room)
-    if args.token:
-        entry["token"] = args.token
-    if peer_cursor(cfg, args.room, args.name) is None:
-        set_cursor(cfg, args.room, args.name, res["maxId"])
-    else:
-        save_config(cfg)
+    with config_session() as cfg2:
+        entry = room_entry(cfg2, args.room)
+        if args.token:
+            entry["token"] = args.token
+        if res.get("instance"):
+            entry["instance"] = res["instance"]
+        peers = entry.setdefault("peers", {})
+        if peers.get(args.name, {}).get("cursor") is None:
+            peers.setdefault(args.name, {})["cursor"] = res["maxId"]
     print(f"joined '{args.room}' as '{args.name}' (peers: {', '.join(p['name'] for p in res['peers'])})")
     return 0
 
@@ -273,16 +289,21 @@ def cmd_leave(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _wait(server: str, room: str, token: str, name: str, cursor: int, timeout: int) -> list[dict]:
+async def _wait(
+    server: str, room: str, token: str, name: str, cursor: int, instance: str | None, timeout: int
+) -> tuple[list[dict], dict]:
     import websockets
 
     ws_url = server.replace("https://", "wss://").replace("http://", "ws://").rstrip("/")
     msgs: list[dict] = []
+    ready: dict = {}
     deadline = time.monotonic() + timeout if timeout > 0 else None
     async with websockets.connect(
         f"{ws_url}/ws/{room}", max_size=1 << 20, user_agent_header=USER_AGENT
     ) as ws:
-        await ws.send(json.dumps({"type": "hello", "token": token, "name": name, "cursor": cursor}))
+        await ws.send(
+            json.dumps({"type": "hello", "token": token, "name": name, "cursor": cursor, "instance": instance})
+        )
         while True:
             limit = 0.3 if msgs else (None if deadline is None else max(0.1, deadline - time.monotonic()))
             if limit is not None and limit <= 0:
@@ -294,9 +315,11 @@ async def _wait(server: str, room: str, token: str, name: str, cursor: int, time
             frame = json.loads(raw)
             if frame["type"] == "error":
                 raise RuntimeError(frame.get("error", "server error"))
-            if frame["type"] == "message":
+            if frame["type"] == "ready":
+                ready = frame
+            elif frame["type"] == "message":
                 msgs.append(frame)
-    return msgs
+    return msgs, ready
 
 
 def cmd_wait(args: argparse.Namespace) -> int:
@@ -305,17 +328,31 @@ def cmd_wait(args: argparse.Namespace) -> int:
     cursor = peer_cursor(cfg, args.room, args.me)
     if cursor is None:
         cursor = 0
+    instance = room_entry(cfg, args.room).get("instance")
     try:
-        msgs = asyncio.run(_wait(cfg["server"], args.room, token, args.me, cursor, args.timeout))
+        msgs, ready = asyncio.run(
+            _wait(cfg["server"], args.room, token, args.me, cursor, instance, args.timeout)
+        )
     except Exception as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
+    if ready.get("truncated"):
+        print("WARNING: 这个房间的部分历史已被清理，补投可能不完整。", file=sys.stderr)
+    if ready.get("reset"):
+        cursor = ready.get("maxId", cursor)
+    printed = max((m["id"] for m in msgs), default=cursor)
+    with config_session() as cfg2:
+        entry = room_entry(cfg2, args.room)
+        if ready.get("instance"):
+            entry["instance"] = ready["instance"]
+        peers = entry.setdefault("peers", {})
+        prev = peers.get(args.me, {}).get("cursor") or 0
+        peers.setdefault(args.me, {})["cursor"] = max(prev, printed)
     if not msgs:
         print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
         return 0
     for m in msgs:
         print(fmt_msg(m))
-    set_cursor(cfg, args.room, args.me, max(m["id"] for m in msgs))
     return 0
 
 
