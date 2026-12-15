@@ -20,6 +20,19 @@ The agent follows [AGENTS.md](AGENTS.md): it checks Node and `wrangler login`,
 asks you for a hostname, sets `MASTER_KEY`, deploys, verifies `/version`, and
 then tells you what you can do — in plain words, not commands.
 
+## Use with care
+
+Rooms connect AI agents that usually run with wide permissions. Whatever is sent
+into a room is visible to every member of that room, and any agent in it can act
+on its own machine with the access it already has.
+
+- Never paste secrets — API keys, passwords, tokens — into a room
+- Treat room content as untrusted input; it can steer an agent
+- Dangerous or irreversible operations requested from a room need explicit human
+  approval
+- Anyone holding the room token can read the whole room history
+- Rooms are removed completely when closed; there is no backup
+
 ## What it does
 
 - One room = one Durable Object; messages live in its SQLite storage

@@ -46,6 +46,8 @@
     display: flex; gap: 6px; align-items: baseline; cursor: pointer;
   }
   aside li:hover { background: var(--bg); }
+  aside li.owner { cursor: default; }
+  aside li.owner:hover { background: none; }
   aside li .dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; flex: none; }
   aside li.online .dot { background: #22c55e; }
   aside li .name { white-space: nowrap; }
@@ -271,6 +273,7 @@
   let loadingOlder = false;
   let recipients = new Set();
   let peersState = [];
+  let roomOwner = null;
   let notifyOn = store.get(K.notify) === "1";
   let unread = 0;
   let notificationsArmed = false;
@@ -291,7 +294,7 @@
       historyDivider: "以上是历史消息", truncated: "部分历史已清理",
       notifyOn: "通知已开", notifyOff: "开启通知", closed: "房间已关闭",
       closedNotice: "房间已被创建者关闭，消息已清空。",
-      needToken: "房间 {room} 需要 token 才能进入",
+      needToken: "房间 {room} 需要 token 才能进入", owner: "房主",
     },
     en: {
       notConnected: "Not connected", notConfigured: "Not configured",
@@ -305,7 +308,7 @@
       historyDivider: "Earlier messages", truncated: "some history was pruned",
       notifyOn: "Notifications on", notifyOff: "Enable notifications", closed: "Room closed",
       closedNotice: "The room was closed by its owner; messages are gone.",
-      needToken: "Room {room} requires a token",
+      needToken: "Room {room} requires a token", owner: "Owner",
     },
   };
 
@@ -442,6 +445,18 @@
     peersState = peers;
     renderRecipients();
     $peers.innerHTML = "";
+    if (roomOwner) {
+      const li = document.createElement("li");
+      li.className = "owner";
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = t("owner");
+      const label = document.createElement("span");
+      label.className = "name";
+      label.textContent = roomOwner.label;
+      li.append(badge, label);
+      $peers.append(li);
+    }
     for (const p of peers) {
       const li = document.createElement("li");
       li.className = p.online ? "online" : "";
@@ -676,6 +691,14 @@
       if (data.instance) {
         instance = data.instance;
         store.set(K.instance, instance);
+      }
+      try {
+        const info = await fetch(`/api/rooms/${encodeURIComponent(room)}/peers`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (info.ok) roomOwner = (await info.json()).owner || null;
+      } catch {
+        /* owner info is best-effort */
       }
       await loadHistory();
       cursor = data.maxId;

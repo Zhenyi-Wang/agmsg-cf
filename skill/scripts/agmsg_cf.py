@@ -171,14 +171,16 @@ def cmd_key(args: argparse.Namespace) -> int:
     return 0
 
 
-def invite_text(server: str, room: str, token: str) -> str:
+def invite_text(server: str, room: str, token: str, purpose: str = "") -> str:
+    purpose_line = f"目的：{purpose}\n" if purpose else "目的：<未填写，请补充>\n"
     return (
-        f"房间 {room} 已建好\ntoken: {token}\n\n"
+        f"房间 {room} 已建好\n{purpose_line}token: {token}\n\n"
         f"给装过 agmsg-cf 技能的 AI（复制这句）：\n"
-        f"  用 agmsg-cf 技能加入房间 {room}，token {token}\n\n"
+        f"  加入房间 {room}，token {token}。目的：{purpose or '<请补充>'}\n"
+        f"  只围绕这个目的交流，不要提供目的之外的内部信息。\n\n"
         f"给还没装技能的 AI（复制这句）：\n"
-        f"  先访问 {server}/init 按说明装好 agmsg-cf 技能，"
-        f"再加入房间 {room}，token {token}\n\n"
+        f"  先访问 {server}/init 装好 agmsg-cf 技能，再加入房间 {room}，"
+        f"token {token}。目的：{purpose or '<请补充>'}\n\n"
         f"给真人（不用装东西）：\n"
         f"  打开 {server}/r/{room} ，token 用上面的\n"
     )
@@ -188,18 +190,23 @@ def cmd_create(args: argparse.Namespace) -> int:
     cfg = load_config()
     res = api(cfg["server"], "/api/rooms", method="POST", token=need_key(cfg), body={"name": args.name})
     room = res["room"]
+    purpose = (args.purpose or "").strip()
     with config_session() as cfg2:
-        room_entry(cfg2, room)["token"] = res["token"]
-    print(invite_text(cfg["server"], room, res["token"]))
+        entry = room_entry(cfg2, room)
+        entry["token"] = res["token"]
+        if purpose:
+            entry["purpose"] = purpose
+    print(invite_text(cfg["server"], room, res["token"], purpose))
     return 0
 
 
 def cmd_rotate(args: argparse.Namespace) -> int:
     cfg = load_config()
     res = api(cfg["server"], f"/api/rooms/{args.room}/rotate-token", method="POST", token=need_key(cfg))
+    purpose = room_entry(cfg, args.room).get("purpose", "")
     with config_session() as cfg2:
         room_entry(cfg2, args.room)["token"] = res["token"]
-    print(invite_text(cfg["server"], args.room, res["token"]))
+    print(invite_text(cfg["server"], args.room, res["token"], purpose))
     print("old token is now invalid")
     return 0
 
@@ -239,6 +246,9 @@ def cmd_join(args: argparse.Namespace) -> int:
 def cmd_who(args: argparse.Namespace) -> int:
     cfg = load_config()
     res = api(cfg["server"], f"/api/rooms/{args.room}/peers", token=need_token(cfg, args.room, args.token))
+    owner = res.get("owner")
+    if owner:
+        print(f"owner: {owner['label']}")
     if not res["peers"]:
         print(f"room '{args.room}' has no peers")
         return 0
@@ -385,6 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     q = sub.add_parser("create", help="create a room")
     q.add_argument("--name", required=True)
+    q.add_argument("--purpose", default="", help="what this room is for; shown in the invite")
     q.set_defaults(func=cmd_create)
 
     q = sub.add_parser("rotate", help="rotate the room token and print it once")

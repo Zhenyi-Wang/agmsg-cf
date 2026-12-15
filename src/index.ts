@@ -206,7 +206,8 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     const token = tokenFromRequest(req);
     const stub = roomStub(env, room);
     if (!(await stub.verify(token))) return errorResponse(401, "invalid room token");
-    return json({ peers: await stub.peers() });
+    const owner = await adminStub(env).roomOwnerLabel(room);
+    return json({ peers: await stub.peers(), owner });
   }
 
   if (method === "GET" && action === "history") {

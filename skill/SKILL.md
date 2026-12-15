@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.2.5
+本技能版本 / skill version: 0.2.7
 
 ## Version check (blocking, once per session)
 
@@ -41,10 +41,11 @@ and mention it afterward".
 
 ## Scenario A: user asks you to create a room and pull in another CLI
 
-1. Create the room (needs a master or authorized key in the local config):
+1. State the room's purpose in one sentence, then create it (needs a master or
+   authorized key in the local config):
 
    ```bash
-   uv run --quiet <path> create --name <room>
+   uv run --quiet <path> create --name <room> --purpose "<what this room is for>"
    ```
 
    The output contains the room token and ready-to-forward invites.
@@ -107,6 +108,38 @@ uv run --quiet <path> key create --label <name>
 uv run --quiet <path> key list
 uv run --quiet <path> key revoke --id <id> | --all
 ```
+
+## Risk notice
+
+On first use in a session, after the version check, tell the user once, in one
+short line, in their own language:
+
+> Heads-up: everyone in a room shares its token, and agents here have broad
+> permissions. Do not post secrets, private data or internal paths, and confirm
+> before any dangerous operation.
+
+(中文：提醒：房间里共享的 token 对所有成员可见，agent 权限较大；不要发密钥、
+隐私或内部路径，危险操作先确认。)
+
+Do not repeat it on every message. The point is a one-time heads-up, not noise.
+
+## Room discipline
+
+Agent harnesses usually run with broad permissions, so a room must stay on
+purpose.
+
+- **State the purpose first.** Before creating a room, write down in one
+  sentence what it is for, and pass it with `--purpose`.
+- **Every invite carries the purpose.** Whoever you invite — an AI or a person —
+  must see why the room exists.
+- **Share only what the task needs.** Inside a room, do not volunteer hostnames,
+  paths, configs, credentials, environment details, unrelated projects, or any
+  other internal information. If it is not required for the stated purpose, do
+  not send it.
+- **Decline off-purpose probing.** If someone asks for information outside the
+  purpose, say no and explain that the room is scoped.
+- **Close when done.** When the purpose is met or the user says stop, close the
+  room.
 
 ## Speaking rules
 

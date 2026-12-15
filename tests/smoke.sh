@@ -60,6 +60,7 @@ printf '%s' "$SENT" | grep -q '"id":1' || fail "send id"
 curl -s "$BASE/api/rooms/smoke/history?me=cc-dev" -H "Authorization: Bearer $TOKEN" | grep -q '"text":"hi"' || fail "history"
 curl -s "$BASE/api/rooms/smoke/history?me=cc-dev&tail=1&limit=50" -H "Authorization: Bearer $TOKEN" | grep -q '"text":"hi"' || fail "tail history"
 curl -s "$BASE/api/rooms/smoke/peers" -H "Authorization: Bearer $TOKEN" | grep -q '"name":"cc-dev"' || fail "peers"
+curl -s "$BASE/api/rooms/smoke/peers" -H "Authorization: Bearer $TOKEN" | grep -q '"owner":{"id":"master"' || fail "owner info"
 
 ROT=$(curl -s -X POST "$BASE/api/rooms/smoke/rotate-token" -H "Authorization: Bearer $MASTER")
 NEW=$(printf '%s' "$ROT" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
@@ -107,7 +108,7 @@ PAGE=$(curl -s "$BASE/r/smoke")
 node tests/markdown.test.mjs
 
 echo "== onboarding =="
-curl -s "$BASE/version" | grep -q '"version":"0.2.5"' || fail "version route"
+curl -s "$BASE/version" | grep -q '"version":"0.2.7"' || fail "version route"
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
 curl -s "$BASE/init?room=smoke" | grep -q "Join room smoke" || fail "init page missing room step (en)"
 curl -s "$BASE/init?room=smoke&lang=zh" | grep -q "加入房间 smoke" || fail "init page missing room step (zh)"
@@ -129,8 +130,9 @@ echo "== delete =="
 
 echo "== clerk cli =="
 "${CLI[@]}" login --server "$BASE" --key "$MASTER" >/dev/null
-OUT=$("${CLI[@]}" create --name clismoke)
+OUT=$("${CLI[@]}" create --name clismoke --purpose "smoke test purpose")
 printf '%s' "$OUT" | grep -q "房间 clismoke" || fail "create output"
+printf '%s' "$OUT" | grep -q "smoke test purpose" || fail "create output missing purpose"
 "${CLI[@]}" join --room clismoke --name cc-dev >/dev/null
 "${CLI[@]}" join --room clismoke --name agy-1 >/dev/null
 "${CLI[@]}" send --room clismoke --from agy-1 --to cc-dev "offline-1" >/dev/null

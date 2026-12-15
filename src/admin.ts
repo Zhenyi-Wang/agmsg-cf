@@ -114,6 +114,16 @@ export class Admin extends DurableObject<AppEnv> {
     this.ctx.storage.sql.exec("DELETE FROM rooms WHERE name = ?", name);
   }
 
+  async roomOwnerLabel(name: string): Promise<{ id: string; label: string } | null> {
+    const owner = await this.roomOwner(name);
+    if (owner === null) return null;
+    if (owner === "master") return { id: "master", label: "master" };
+    const row = this.ctx.storage.sql
+      .exec<{ label: string }>("SELECT label FROM keys WHERE id = ?", owner)
+      .toArray()[0];
+    return { id: owner, label: row?.label ?? "unknown" };
+  }
+
   async roomOwner(name: string): Promise<string | null> {
     const row = this.ctx.storage.sql
       .exec<{ owner: string }>("SELECT owner FROM rooms WHERE name = ?", name)
