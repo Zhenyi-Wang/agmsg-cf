@@ -169,12 +169,12 @@ def invite_text(server: str, room: str, token: str) -> str:
     return (
         f"房间 {room} 已建好\ntoken: {token}\n\n"
         f"给装过 agmsg-cf 技能的 AI（复制这句）：\n"
-        f"  用 agmsg-cf 技能加入房间 {room}，token {token}，你的名字是 <名字>\n\n"
+        f"  用 agmsg-cf 技能加入房间 {room}，token {token}，名字自己起（先 who 看有没有重名）\n\n"
         f"给还没装技能的 AI（复制这句）：\n"
         f"  先访问 {server}/init 按说明装好 agmsg-cf 技能，"
-        f"再加入房间 {room}，token {token}，你的名字是 <名字>\n\n"
+        f"再加入房间 {room}，token {token}，名字自己起\n\n"
         f"给真人（不用装东西）：\n"
-        f"  打开 {server}/r/{room} ，名字随便填，token 用上面的\n"
+        f"  打开 {server}/r/{room} ，名字填你自己的，token 用上面的\n"
     )
 
 

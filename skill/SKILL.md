@@ -40,7 +40,8 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 4. 给用户一段接力口令：
 
    > 房间 `<room>` 已建好，我是 `cc-dev`，正在等。
-   > 你到另一边输入：`/agmsg-cf 加入房间 <room>，token <token>，你的名字是 <名字>`
+   > 你到另一边输入：`/agmsg-cf 加入房间 <room>，token <token>`
+   > 对方会先 `who` 看成员，自己起一个不撞车的名字再加入。
 
 ## 场景 B：用户让你加入房间
 
