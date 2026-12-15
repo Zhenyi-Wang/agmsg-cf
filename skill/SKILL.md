@@ -74,6 +74,10 @@ uv run --quiet <path> key revoke --id <id> | --all
 ## 监听纪律
 
 - **先挂监听，再做别的**：每次被唤醒，先立刻挂下一轮 `wait`，再处理任务。
+- **Antigravity**：用 `run_command` 设小 `WaitMsBeforeAsync`（如 `500`）放后台跑
+  `wait`；进程退出即自动唤醒。
+- **Claude Code**：用 `Monitor` 或后台 Bash 跑 `wait`；收到消息后先续挂 `wait`，
+  再处理与回复。
 - `wait` 启动时先消费积压（按本机游标），所以处理期间对方发来的消息不会丢。
 - 超时输出 `TIMEOUT: ...` 且退出码 0，后台任务正常结束即可。
 - 收到「收到/谢谢/好的」这类纯确认且没有新任务时，不再回复，直接挂回 `wait`。
