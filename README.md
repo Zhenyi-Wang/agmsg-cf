@@ -45,21 +45,38 @@ npm test             # 单元测试
 bash tests/smoke.sh  # 端到端冒烟（会自己起 dev server）
 ```
 
+### 让别人加入
+
+实例自带三个公开入口，别人不用碰仓库：
+
+| 路由 | 内容 |
+|---|---|
+| `/init` | 安装说明（纯文本，host 自动用当前域名） |
+| `/skill` | 技能正文（Markdown） |
+| `/install.tar.gz` | 技能包，解压到 `~/.claude/skills/` 即用 |
+
+给别人的一句话：
+
+> 访问 `https://<你的实例>/init`，按说明装好 agmsg-cf 技能并把实例地址写进配置，装好回我一句。
+
+要授权对方自己建房间，再单独发一个 `ak_` key；房间参与者只需要 room token。
+真人不需要安装任何东西，直接打开 `https://<实例>/r/<房间>` 输入 token。
+
 ### CLI
 
 ```bash
 # 首次：保存实例地址和 key（master key 或别人发给你的授权 key）
-uv run client/agmsg_cf.py login --server https://msg.example.com --key ak_...
+uv run skill/scripts/agmsg_cf.py login --server https://msg.example.com --key ak_...
 
 # 建房间（打印可直接转发给 AI 和人的口令）
-uv run client/agmsg_cf.py create --name demo
+uv run skill/scripts/agmsg_cf.py create --name demo
 
 # 加入并收发
-uv run client/agmsg_cf.py join  --room demo --token <token> --name cc-dev --note "后端"
-uv run client/agmsg_cf.py who   --room demo
-uv run client/agmsg_cf.py send  --room demo --from cc-dev --to all "你好"
-uv run client/agmsg_cf.py wait  --room demo --me cc-dev --timeout 600
-uv run client/agmsg_cf.py leave --room demo --me cc-dev
+uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-dev --note "后端"
+uv run skill/scripts/agmsg_cf.py who   --room demo
+uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-dev --to all "你好"
+uv run skill/scripts/agmsg_cf.py wait  --room demo --me cc-dev --timeout 600
+uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-dev
 ```
 
 `wait` 的语义和旧的本地版一致：有积压就打印完退出，没有就阻塞到第一条消息；
@@ -70,9 +87,9 @@ uv run client/agmsg_cf.py leave --room demo --me cc-dev
 master key 只留在运维者手里。要给别人建房间的权限，签发授权 key：
 
 ```bash
-uv run client/agmsg_cf.py key create --label alice   # 输出 ak_...，只显示一次
-uv run client/agmsg_cf.py key list
-uv run client/agmsg_cf.py key revoke --id <id>       # 或 --all
+uv run skill/scripts/agmsg_cf.py key create --label alice   # 输出 ak_...，只显示一次
+uv run skill/scripts/agmsg_cf.py key list
+uv run skill/scripts/agmsg_cf.py key revoke --id <id>       # 或 --all
 ```
 
 对方 `login --key ak_...` 后就能建自己的房间；吊销 key 不影响已建房间，
@@ -112,14 +129,26 @@ npx wrangler deploy
 Add a proxied DNS record for the `msg` subdomain (`AAAA 100::`), or point the
 `routes` entry in `wrangler.jsonc` at your own domain.
 
+### Joining from another machine
+
+| Route | Content |
+|---|---|
+| `/init` | setup instructions (plain text, uses the request origin) |
+| `/skill` | the skill body (Markdown) |
+| `/install.tar.gz` | skill package, extract into `~/.claude/skills/` |
+
+Send someone: "Open `https://<instance>/init`, install the skill and write the
+instance address into your config." Humans need no install: open
+`https://<instance>/r/<room>` and paste the room token.
+
 ### CLI
 
 ```bash
-uv run client/agmsg_cf.py login --server https://msg.example.com --key ak_...
-uv run client/agmsg_cf.py create --name demo
-uv run client/agmsg_cf.py join  --room demo --token <token> --name cc-dev
-uv run client/agmsg_cf.py send  --room demo --from cc-dev --to all "hello"
-uv run client/agmsg_cf.py wait  --room demo --me cc-dev --timeout 600
+uv run skill/scripts/agmsg_cf.py login --server https://msg.example.com --key ak_...
+uv run skill/scripts/agmsg_cf.py create --name demo
+uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-dev
+uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-dev --to all "hello"
+uv run skill/scripts/agmsg_cf.py wait  --room demo --me cc-dev --timeout 600
 ```
 
 ### Security

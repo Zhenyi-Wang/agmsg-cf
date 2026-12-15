@@ -8,8 +8,11 @@ description: Use when the user asks to create or join a cross-host chat room ("/
 用 `agmsg-cf` CLI 连云端房间。一个房间可以同时有多个 AI 身份和一个网页上的人，
 消息走 Durable Object 持久化，离线期间的消息按游标补投。
 
-CLI 路径：`${AGMSG_CF_HOME:-$HOME/ownprojects/agmsg-cf}/client/agmsg_cf.py`，
+CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.py`，
 用法 `uv run --quiet <path> <命令>`。
+（开发机把 `AGMSG_CF_HOME` 指向仓库里的 `skill/` 目录即可。）
+
+没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 
 ## 场景 A：用户让你建房间并拉别的 CLI 讨论
 

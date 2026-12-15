@@ -11,6 +11,8 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Admin"] }],
-  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html", "**/*.md", "**/*.py"], "fallthrough": true }
+  ],
   "observability": { "enabled": true }
 }

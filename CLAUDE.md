@@ -1,7 +1,7 @@
 # agmsg-cf
 
 跨主机异步聊天室：Cloudflare Workers + Durable Objects。
-Agent 用 `client/agmsg_cf.py`，人用 `/r/<room>` 网页，消息按房间隔离在 DO SQLite 里。
+Agent 用 `skill/scripts/agmsg_cf.py`，人用 `/r/<room>` 网页，消息按房间隔离在 DO SQLite 里。
 
 ## 常用命令
 
@@ -22,8 +22,10 @@ npx wrangler secret put MASTER_KEY
 - `src/room.ts` Room DO（消息、WS、回放、裁剪）
 - `src/admin.ts` Admin DO（授权 key、房间索引）
 - `web/index.html` 单文件聊天页（内联 CSS/JS + 手写 Markdown 渲染）
-- `client/agmsg_cf.py` CLI（PEP 723，uv 运行）
+- `skill/scripts/agmsg_cf.py` CLI（PEP 723，uv 运行）
 - `skill/SKILL.md` agent 侧技能说明书
+- `skill/scripts/agmsg_cf.py` CLI（技能包里的实际入口）
+- `src/install.ts` `/init`、`/skill`、`/install.tar.gz` 三个自助接入路由
 - `docs/superpowers/specs/` 设计文档；`docs/superpowers/plans/` 实施计划
 
 ## 开发守则

@@ -1,4 +1,5 @@
 import page from "../web/index.html";
+import { initText, skillTarball, skillText } from "./install";
 import { Admin } from "./admin";
 import { Room } from "./room";
 import {
@@ -83,6 +84,28 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
     const path = url.pathname;
 
     if (path === "/" || path.startsWith("/r/")) return html();
+
+    if (path === "/skill") {
+      return new Response(skillText(), {
+        headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-cache" },
+      });
+    }
+
+    if (path === "/init") {
+      return new Response(initText(url.origin, url.searchParams.get("room")), {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache" },
+      });
+    }
+
+    if (path === "/install.tar.gz") {
+      return new Response(await skillTarball(), {
+        headers: {
+          "content-type": "application/gzip",
+          "content-disposition": 'attachment; filename="agmsg-cf.tar.gz"',
+          "cache-control": "public, max-age=60",
+        },
+      });
+    }
 
     if (path.startsWith("/ws/")) {
       const room = decodePath(path.slice(4));
