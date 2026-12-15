@@ -17,7 +17,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
-本技能版本：0.2.3
+本技能版本：0.2.4
 
 这是**阻塞步骤**，不是顺带提一句的提示。流程：
 
