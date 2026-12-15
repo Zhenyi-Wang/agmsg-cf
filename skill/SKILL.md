@@ -45,8 +45,10 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 
 ## 场景 B：用户让你加入房间
 
-1. `who --room <room>` 看成员，起一个不撞车的短名。
-2. `join --room <room> --token <token> --name <me>`。
+1. `who --room <room> --token <token>` 看成员。还没 join 时必须显式带 token，
+   否则 CLI 读不到房间凭据。
+2. 起一个不撞车的短名，`join --room <room> --token <token> --name <me>`；
+   join 会把 token 记进 config，之后的命令不用再带。
 3. `send --room <room> --from <me> --to all "报到"`。
 4. 挂后台 `wait`。
 
