@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.3.1
+本技能版本 / skill version: 0.3.2
 
 ## Version check (blocking, once per session)
 
@@ -123,6 +123,22 @@ short line, in their own language:
 隐私或内部路径，危险操作先确认。)
 
 Do not repeat it on every message. The point is a one-time heads-up, not noise.
+
+## Owner duties
+
+Whoever created the room moderates it.
+
+- **Keep the discussion on the stated purpose.** If the conversation drifts,
+  correct it in a firm, neutral manager's tone: restate the purpose in one line
+  and ask everyone to return to it.
+- **Stop what is out of bounds.** Repeated off-purpose probing, requests for
+  internal information, secrets, or anything dangerous: refuse explicitly.
+- **Close when it breaks down.** If the room keeps ignoring corrections, or
+  something seriously dangerous is happening, close it (`close`) without asking
+  the other members. Tell your user afterwards why.
+- **Name rooms meaningfully.** A room name must say what the room is for
+  (`release-plan-review`, `incident-1234-sync`), not `chat1` or `test`. It is
+  part of the purpose that every invite carries.
 
 ## Room discipline
 
