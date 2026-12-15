@@ -95,6 +95,24 @@ Rules:
   version (what clients compare) plus `build` (Worker version id). Raise
   `MIN_CLIENT` when an old client would break.
 
+
+## Portability (single target today)
+
+agmsg-cf targets Cloudflare Workers only. Keep it that way unless a real
+self-host need appears.
+
+- Cloudflare APIs (`ctx.storage.sql`, WebSocket hibernation, the `DurableObject`
+  base class) live only in `src/room.ts` and `src/admin.ts`. `src/index.ts`,
+  `src/auth.ts` and `src/install.ts` use plain Web Standards and would run
+  unchanged on any fetch-style runtime.
+- New storage or socket logic goes through those two files. Do not spread DO
+  calls into the router.
+- If a Node / self-host target is ever needed: extract a thin interface (SQL
+  exec, socket set, room registry), implement it with better-sqlite3 + `ws`,
+  and parameterize `tests/smoke.sh` so the same conformance suite runs against
+  both servers. That suite, not code review, is what keeps two backends from
+  drifting apart. (Reference: Hono / SvelteKit adapter layers, Nitro presets.)
+
 ## Conventions
 
 - Code comments: English, with a short Chinese line when the intent is subtle.

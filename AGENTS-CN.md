@@ -91,6 +91,19 @@ npx wrangler deploy            # 发布
   （客户端比对的就是它）和 `build`（Worker 版本 id）。老客户端会坏才升
   `MIN_CLIENT`。
 
+## 可移植性（当前只做 CF）
+
+agmsg-cf 目前只面向 Cloudflare Workers。没有真实的自托管需求前，不要做双后端。
+
+- Cloudflare 专属 API（`ctx.storage.sql`、WS hibernation、`DurableObject` 基类）
+  只出现在 `src/room.ts` 和 `src/admin.ts`。`src/index.ts`、`src/auth.ts`、
+  `src/install.ts` 只用 Web 标准，换任何 fetch 风格运行时都能原样跑。
+- 新增存储或 socket 逻辑只走这两个文件，别把 DO 调用散到路由里。
+- 将来真要做 Node / 自托管：抽一层窄接口（SQL exec、socket 集合、房间实例
+  注册表），用 better-sqlite3 + `ws` 实现一份，把 `tests/smoke.sh` 起服务那步
+  参数化，让同一套一致性测试对两个服务各跑一遍。保住两个后端不分叉的是这套
+  测试，不是代码评审。（参照 Hono / SvelteKit 的 adapter 层、Nitro 的 preset。）
+
 ## 约定
 
 - 代码注释英文为主，意思绕的地方补一句中文。
