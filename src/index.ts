@@ -1,5 +1,6 @@
 import page from "../web/index.html";
 import { initText, skillTarball } from "./install";
+import { MIN_CLIENT, VERSION } from "./version";
 import { Admin } from "./admin";
 import { Room } from "./room";
 import {
@@ -84,6 +85,12 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
     const path = url.pathname;
 
     if (path === "/" || path.startsWith("/r/")) return html();
+
+    if (path === "/version") {
+      return new Response(JSON.stringify({ version: VERSION, minClient: MIN_CLIENT }), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-cache" },
+      });
+    }
 
     if (path === "/init") {
       return new Response(initText(url.origin, url.searchParams.get("room")), {

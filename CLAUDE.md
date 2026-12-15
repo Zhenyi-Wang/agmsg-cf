@@ -25,7 +25,8 @@ npx wrangler secret put MASTER_KEY
 - `skill/scripts/agmsg_cf.py` CLI（PEP 723，uv 运行）
 - `skill/SKILL.md` agent 侧技能说明书
 - `skill/scripts/agmsg_cf.py` CLI（技能包里的实际入口）
-- `src/install.ts` `/init`、`/skill`、`/install.tar.gz` 三个自助接入路由
+- `src/install.ts` `/init`、`/install.tar.gz` 自助接入路由
+- `src/version.ts` 读 `package.json` 的 version，`MIN_CLIENT` 是最低客户端版本
 - `docs/superpowers/specs/` 设计文档；`docs/superpowers/plans/` 实施计划
 
 ## 开发守则
@@ -35,6 +36,8 @@ npx wrangler secret put MASTER_KEY
 - WS 在 `hello` 之前不能回放也不能广播；`ready` 标记存在 socket attachment 里。
 - 消息回放必须同时满足 `id > cursor`、`id <= maxId`、`sender != me`。
 - 改 `wrangler.jsonc` 的绑定后要重跑 `npx wrangler types`。
+- 发版时 bump `package.json` 的 version，并同步 `skill/SKILL.md` 里的本地版本号；
+  破坏兼容时同时提高 `MIN_CLIENT`，旧客户端会被要求先升级。
 - 本地反复起 `wrangler dev` 会残留进程，换端口前先按端口清理；`pkill -f` 模式别写进同一条命令的其它参数里（会误杀自己）。
 
 ## 文档索引

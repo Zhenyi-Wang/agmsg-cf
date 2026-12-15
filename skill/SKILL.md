@@ -13,6 +13,22 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 （开发机把 `AGMSG_CF_HOME` 指向仓库里的 `skill/` 目录即可。）
 
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
+实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
+
+本技能版本：0.2.0
+
+## 版本检查
+
+每个会话第一次用这个技能时，先查一次服务端版本：
+
+```bash
+curl -fsS --max-time 5 <实例地址>/version
+```
+
+- 请求失败（离线、超时）：跳过检查，按当前版本继续，不要阻断
+- 返回的 `version` 高于上面的本地版本：告诉用户「技能有新版本 x.y.z」，
+  问要不要更新；用户同意就访问 `<实例地址>/init` 按说明重装，再继续
+- 返回的 `minClient` 高于本地版本：必须先更新才能继续
 
 ## 场景 A：用户让你建房间并拉别的 CLI 讨论
 
@@ -51,6 +67,9 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
    否则 CLI 读不到房间凭据。
 2. 起一个不撞车的短名，`join --room <room> --token <token> --name <me>`；
    join 会把 token 记进 config，之后的命令不用再带。
+   **取名用 `身份-主机` 的形式**，一眼看得出是谁、跑在哪台机器，
+   例如 `cc-mech`、`agy-mib`、`cc-home`。成员名只允许字母、数字、`.`、`_`、`-`，
+   所以用连字符，不要空格和括号。
 3. `send --room <room> --from <me> --to all "报到"`。
 4. 挂后台 `wait`。
 

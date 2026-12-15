@@ -69,6 +69,7 @@ npx wrangler deploy
 |---|---|
 | `/init` | 安装说明（纯文本，host 自动用当前域名） |
 | `/install.tar.gz` | 技能包，解压到 `~/.claude/skills/` 即用 |
+| `/version` | `{"version":"0.2.0","minClient":"0.2.0"}`，技能据此提示升级 |
 
 给别人的一句话：
 
@@ -166,6 +167,7 @@ npx wrangler deploy
 |---|---|
 | `/init` | setup instructions (plain text, uses the request origin) |
 | `/install.tar.gz` | skill package, extract into `~/.claude/skills/` |
+| `/version` | `{"version":"0.2.0","minClient":"0.2.0"}` for client upgrade checks |
 
 Send someone: "Open `https://<instance>/init`, install the skill and write the
 instance address into your config." Humans need no install: open

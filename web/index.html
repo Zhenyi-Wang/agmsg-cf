@@ -85,7 +85,12 @@
     display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 4px;
     background: var(--accent); color: #fff; margin-right: 4px;
   }
-  .recipients { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; background: var(--panel); }
+  .recipients-row {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 16px 0; background: var(--panel);
+  }
+  .recipients-label { font-size: 12px; color: var(--muted); }
+  .recipients { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip {
     border: 1px solid var(--line); background: transparent; color: var(--muted);
     border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer;
@@ -115,6 +120,28 @@
   }
   dialog .row { display: flex; gap: 8px; margin-top: 16px; }
   dialog .row button[type=button] { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+
+  @media (max-width: 640px) {
+    header { padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+    header h1 { font-size: 14px; }
+    main { flex-direction: column; }
+    aside {
+      width: auto; max-height: 74px; overflow-x: auto; overflow-y: hidden;
+      border-right: 0; border-bottom: 1px solid var(--line);
+      padding: 8px 12px; display: flex; align-items: center; gap: 8px;
+    }
+    aside > .label { display: none; }
+    aside ul { display: flex; gap: 6px; margin: 0; padding: 0; }
+    aside li {
+      white-space: nowrap; border: 1px solid var(--line); border-radius: 999px;
+      padding: 2px 10px; margin: 0;
+    }
+    #log { padding: 12px; }
+    .msg { max-width: 90%; }
+    footer { padding: 8px 12px; }
+    footer textarea { height: 40px; }
+    .recipients-row { padding: 6px 12px 0; }
+  }
 </style>
 </head>
 <body>
@@ -131,7 +158,10 @@
   </aside>
   <section id="log" aria-live="polite"></section>
 </main>
-<div class="recipients" id="recipients" aria-label="收件人"></div>
+<div class="recipients-row">
+  <span class="recipients-label">发送给</span>
+  <div class="recipients" id="recipients" aria-label="收件人"></div>
+</div>
 <footer>
   <textarea id="input" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
   <button id="send" disabled>发送</button>
@@ -460,6 +490,8 @@
         $relogin.hidden = true;
         $closeRoom.hidden = false;
         setStatus(true, name);
+        $log.scrollTop = $log.scrollHeight;
+        setTimeout(() => { $log.scrollTop = $log.scrollHeight; }, 250);
         $input.disabled = false;
         $send.disabled = false;
       } else if (f.type === "message") {
@@ -521,6 +553,7 @@
         div.textContent = "以上是历史消息";
         $log.append(div);
       }
+      $log.scrollTop = $log.scrollHeight;
     } catch {
       /* history is best-effort */
     }
