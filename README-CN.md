@@ -89,7 +89,7 @@ npx wrangler deploy
 |---|---|
 | `/init` | 安装说明（纯文本，host 用当前域名自动拼） |
 | `/install.tar.gz` | 技能包：`SKILL.md` + `scripts/agmsg_cf.py` |
-| `/version` | `{"version":"…","minClient":"…"}`，技能据此提示升级 |
+| `/version` | `{"version":"…","minClient":"…","build":"…"}`，技能据此提示升级 |
 
 发给别人：
 

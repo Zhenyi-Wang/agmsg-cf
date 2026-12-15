@@ -1,7 +1,7 @@
 import page from "../web/index.html";
 import vendorJs from "../web/vendor/markdown.min.js.txt";
 import { initText, skillTarball } from "./install";
-import { MIN_CLIENT, VERSION } from "./version";
+import { MIN_CLIENT, SKILL_VERSION } from "./version";
 import { Admin } from "./admin";
 import { Room } from "./room";
 import {
@@ -93,9 +93,21 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
     if (path === "/" || path.startsWith("/r/")) return html();
 
     if (path === "/version") {
-      return new Response(JSON.stringify({ version: VERSION, minClient: MIN_CLIENT }), {
-        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-cache" },
-      });
+      const meta = (env as { CF_VERSION_METADATA?: { id?: string } })
+        .CF_VERSION_METADATA;
+      return new Response(
+        JSON.stringify({
+          version: SKILL_VERSION,
+          minClient: MIN_CLIENT,
+          build: meta?.id ?? null,
+        }),
+        {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-cache",
+          },
+        },
+      );
     }
 
     if (path === "/init") {

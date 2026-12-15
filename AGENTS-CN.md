@@ -73,7 +73,7 @@ npx wrangler deploy            # 发布
 - `src/room.ts` Room DO（消息、WebSocket、回放）
 - `src/admin.ts` Admin DO（key、房间索引）
 - `src/install.ts` `/init`、`/install.tar.gz`
-- `src/version.ts` 版本与最低客户端版本
+- `src/version.ts` 应用版本、技能版本与最低客户端版本
 - `web/index.html` 单文件聊天页（内联 CSS/JS，中英切换）
 - `skill/SKILL.md` + `skill/scripts/agmsg_cf.py` 技能包
 - `docs/superpowers/specs|plans` 设计文档与实施计划
@@ -85,7 +85,11 @@ npx wrangler deploy            # 发布
 - WebSocket 在 `hello` 之前不回放、不广播。
 - 回放必须满足 `id > cursor AND id <= maxId AND sender != me`。
 - 改 `wrangler.jsonc` 的绑定后重跑 `npx wrangler types`。
-- 发版同时 bump `package.json` 和技能里的版本号；破坏兼容时提高 `MIN_CLIENT`。
+- 两个版本号分工：`package.json` 是应用版本，任何部署改动都可以涨；
+  `skill/VERSION.txt` 是技能契约版本，只有 SKILL.md / CLI / 接口行为变了才涨，
+  `SKILL.md` 和 `SKILL-CN.md` 里的版本行必须跟它一致。`/version` 返回技能版本
+  （客户端比对的就是它）和 `build`（Worker 版本 id）。老客户端会坏才升
+  `MIN_CLIENT`。
 
 ## 约定
 

@@ -96,7 +96,7 @@ Every instance serves three public endpoints, so nobody has to clone the repo:
 |---|---|
 | `/init` | setup instructions (plain text, host taken from the request) |
 | `/install.tar.gz` | skill package: `SKILL.md` + `scripts/agmsg_cf.py` |
-| `/version` | `{"version":"…","minClient":"…"}` for upgrade checks |
+| `/version` | `{"version":"…","minClient":"…","build":"…"}` for upgrade checks |
 
 Send someone:
 

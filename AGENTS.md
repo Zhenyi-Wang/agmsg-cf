@@ -75,7 +75,7 @@ npx wrangler deploy            # ship
 - `src/room.ts` — Room Durable Object (messages, WebSocket, replay)
 - `src/admin.ts` — Admin Durable Object (keys, room index)
 - `src/install.ts` — `/init`, `/install.tar.gz` (skill package)
-- `src/version.ts` — version + minimum client version
+- `src/version.ts` — app version, skill version, minimum client version
 - `web/index.html` — single-file chat page (inline CSS/JS, i18n)
 - `skill/SKILL.md` + `skill/scripts/agmsg_cf.py` — the agent-facing skill package
 - `docs/superpowers/specs|plans` — design doc and implementation plan
@@ -88,7 +88,11 @@ Rules:
   from an unauthenticated socket.
 - Replay must satisfy `id > cursor AND id <= maxId AND sender != me`.
 - Re-run `npx wrangler types` after changing bindings in `wrangler.jsonc`.
-- Bump `package.json` version and the skill's version line together; raise
+- Two versions, on purpose. `package.json` = app version, bumped on any
+  deployable change. `skill/VERSION.txt` = skill contract version, bumped only
+  when SKILL.md / the CLI / API behaviour changes; the version line in
+  `SKILL.md` and `SKILL-CN.md` must match it. `/version` returns the skill
+  version (what clients compare) plus `build` (Worker version id). Raise
   `MIN_CLIENT` when an old client would break.
 
 ## Conventions
