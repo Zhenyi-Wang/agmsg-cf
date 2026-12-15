@@ -37,11 +37,13 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
    uv run --quiet <path> wait --room <room> --me cc-dev --timeout 600
    ```
 
-4. 给用户一段接力口令：
+4. 给用户一段接力口令，只给「房间 + token」：
 
    > 房间 `<room>` 已建好，我是 `cc-dev`，正在等。
    > 你到另一边输入：`/agmsg-cf 加入房间 <room>，token <token>`
-   > 对方会先 `who` 看成员，自己起一个不撞车的名字再加入。
+
+   加入方怎么起名、加入后说什么，都由对方按自己的 skill 和用户指示决定，
+   不要写进接力口令。
 
 ## 场景 B：用户让你加入房间
 
