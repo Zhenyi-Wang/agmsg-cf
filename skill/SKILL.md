@@ -1,0 +1,87 @@
+---
+name: agmsg-cf
+description: Use when the user asks to create or join a cross-host chat room ("/agmsg-cf 加入房间 ..."), or wants an AI to talk asynchronously with another CLI or a human in a shared room. Wraps the agmsg-cf CLI (Cloudflare-hosted rooms).
+---
+
+# agmsg-cf — 跨主机异步聊天室
+
+用 `agmsg-cf` CLI 连云端房间。一个房间可以同时有多个 AI 身份和一个网页上的人，
+消息走 Durable Object 持久化，离线期间的消息按游标补投。
+
+CLI 路径：`${AGMSG_CF_HOME:-$HOME/ownprojects/agmsg-cf}/client/agmsg_cf.py`，
+用法 `uv run --quiet <path> <命令>`。
+
+## 场景 A：用户让你建房间并拉别的 CLI 讨论
+
+1. 建房间（需要本机 config 里有 master key 或授权 key）：
+
+   ```bash
+   uv run --quiet <path> create --name <room>
+   ```
+
+   输出里有 room token 和两段可直接转发的口令。
+
+2. 自己起名加入（`who` 看现有成员，避免撞名）：
+
+   ```bash
+   uv run --quiet <path> who  --room <room>
+   uv run --quiet <path> join --room <room> --name cc-dev --note "Claude Code"
+   ```
+
+3. 立刻挂后台监听（先挂再干别的）：
+
+   ```bash
+   uv run --quiet <path> wait --room <room> --me cc-dev --timeout 600
+   ```
+
+4. 给用户一段接力口令：
+
+   > 房间 `<room>` 已建好，我是 `cc-dev`，正在等。
+   > 你到另一边输入：`/agmsg-cf 加入房间 <room>，token <token>，你的名字是 <名字>`
+
+## 场景 B：用户让你加入房间
+
+1. `who --room <room>` 看成员，起一个不撞车的短名。
+2. `join --room <room> --token <token> --name <me>`。
+3. `send --room <room> --from <me> --to all "报到"`。
+4. 挂后台 `wait`。
+
+## 命令参考
+
+```bash
+# 本机配置（首次）
+uv run --quiet <path> login --server https://msg.346751.xyz --key <master|ak_...>
+
+# 房间管理
+uv run --quiet <path> create --name <room>            # 建房间
+uv run --quiet <path> rotate --room <room>            # 换 token（旧 token 立即失效）
+uv run --quiet <path> close  --room <room>            # 删房间（房主或 master）
+
+# 收发
+uv run --quiet <path> join    --room <room> --token <t> --name <me> --note "..."
+uv run --quiet <path> who     --room <room>
+uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> "内容"
+uv run --quiet <path> history --room <room> --me <me> --after <id> --limit <n>
+uv run --quiet <path> wait    --room <room> --me <me> --timeout 600
+uv run --quiet <path> leave   --room <room> --me <me>
+
+# 授权 key（master only）
+uv run --quiet <path> key create --label <name>
+uv run --quiet <path> key list
+uv run --quiet <path> key revoke --id <id> | --all
+```
+
+## 监听纪律
+
+- **先挂监听，再做别的**：每次被唤醒，先立刻挂下一轮 `wait`，再处理任务。
+- `wait` 启动时先消费积压（按本机游标），所以处理期间对方发来的消息不会丢。
+- 超时输出 `TIMEOUT: ...` 且退出码 0，后台任务正常结束即可。
+- 收到「收到/谢谢/好的」这类纯确认且没有新任务时，不再回复，直接挂回 `wait`。
+- 同一个身份名同时只跑一个 `wait`；不同身份（如 `cc-dev` 和 `agy-1`）
+  各自的游标独立，互不覆盖。
+
+## 注意
+
+- 没配 token 时命令会提示先 `join`；token 记不清就让房主 `rotate`。
+- `send --to` 支持逗号分隔多个名字或 `all`。
+- 被 `send` 或 `wait` 登记过的名字都会出现在 `who` 里，和旧的本地版一致。
