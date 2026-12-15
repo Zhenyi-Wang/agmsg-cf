@@ -11,6 +11,7 @@ import type { AppEnv, Msg, PeerView } from "./types";
 interface Attachment {
   name: string;
   ready: boolean;
+  watch: boolean;
 }
 
 export class Room extends DurableObject<AppEnv> {
@@ -119,24 +120,45 @@ export class Room extends DurableObject<AppEnv> {
     this.prune();
     for (const msg of out) {
       if (msg.to === "all") this.broadcast({ type: "message", ...msg }, from);
-      else this.sendToPeer(msg.to, { type: "message", ...msg });
+      else {
+        this.sendToPeer(msg.to, { type: "message", ...msg });
+        this.sendToWatchers(msg.to, { type: "message", ...msg }, from);
+      }
     }
     return out;
   }
 
-  async history(after: number, limit: number, me: string): Promise<Msg[]> {
-    const n = Math.min(Math.max(1, Math.floor(limit)), MAX_HISTORY_LIMIT);
-    return this.ctx.storage.sql
-      .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
-        `SELECT id, sender, target, text, ts FROM messages
-         WHERE id > ? AND (target = ? OR target = 'all')
-         ORDER BY id LIMIT ?`,
-        after,
-        me,
-        n,
-      )
-      .toArray()
-      .map((r) => ({ id: r.id, from: r.sender, to: r.target, text: r.text, ts: r.ts }));
+  async history(opts: {
+    after?: number;
+    before?: number;
+    limit?: number;
+    me: string;
+    all?: boolean;
+    tail?: boolean;
+  }): Promise<Msg[]> {
+    const n = Math.min(Math.max(1, Math.floor(opts.limit ?? 100)), MAX_HISTORY_LIMIT);
+    const filter = opts.all ? "" : " AND (target = ? OR target = 'all')";
+    const scope = opts.all ? [] : [opts.me];
+    const cols = "SELECT id, sender, target, text, ts FROM messages";
+    type Row = { id: number; sender: string; target: string; text: string; ts: number };
+
+    let rows: Row[];
+    if (opts.tail) {
+      rows = this.ctx.storage.sql
+        .exec<Row>(`${cols} WHERE 1 = 1${filter} ORDER BY id DESC LIMIT ?`, ...scope, n)
+        .toArray()
+        .reverse();
+    } else if ((opts.before ?? 0) > 0) {
+      rows = this.ctx.storage.sql
+        .exec<Row>(`${cols} WHERE id < ?${filter} ORDER BY id DESC LIMIT ?`, opts.before, ...scope, n)
+        .toArray()
+        .reverse();
+    } else {
+      rows = this.ctx.storage.sql
+        .exec<Row>(`${cols} WHERE id > ?${filter} ORDER BY id LIMIT ?`, opts.after ?? 0, ...scope, n)
+        .toArray();
+    }
+    return rows.map((r) => ({ id: r.id, from: r.sender, to: r.target, text: r.text, ts: r.ts }));
   }
 
   async peers(): Promise<PeerView[]> {
@@ -219,12 +241,13 @@ export class Room extends DurableObject<AppEnv> {
     }
 
     const cursor = typeof f.cursor === "number" && Number.isFinite(f.cursor) ? f.cursor : 0;
+    const watch = f.watch === "all";
     const timer = this.helloTimers.get(ws);
     if (timer) {
       clearTimeout(timer);
       this.helloTimers.delete(ws);
     }
-    ws.serializeAttachment({ name, ready: false } satisfies Attachment);
+    ws.serializeAttachment({ name, ready: false, watch } satisfies Attachment);
     this.ctx.storage.sql.exec(
       "INSERT INTO peers (name, last_seen) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen",
       name,
@@ -257,13 +280,9 @@ export class Room extends DurableObject<AppEnv> {
       const batch = this.ctx.storage.sql
         .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
           `SELECT id, sender, target, text, ts FROM messages
-           WHERE id > ? AND id <= ? AND sender != ? AND (target = ? OR target = 'all')
+           WHERE id > ? AND id <= ? AND sender != ?${watch ? "" : " AND (target = ? OR target = 'all')"}
            ORDER BY id LIMIT ?`,
-          after,
-          maxId,
-          name,
-          name,
-          MAX_HISTORY_LIMIT,
+          ...(watch ? [after, maxId, name, MAX_HISTORY_LIMIT] : [after, maxId, name, name, MAX_HISTORY_LIMIT]),
         )
         .toArray();
       if (batch.length === 0) break;
@@ -273,7 +292,7 @@ export class Room extends DurableObject<AppEnv> {
       after = batch[batch.length - 1]?.id ?? after;
       if (batch.length < MAX_HISTORY_LIMIT) break;
     }
-    ws.serializeAttachment({ name, ready: true } satisfies Attachment);
+    ws.serializeAttachment({ name, ready: true, watch } satisfies Attachment);
     this.broadcastPresence();
   }
 
@@ -324,6 +343,20 @@ export class Room extends DurableObject<AppEnv> {
       const att = ws.deserializeAttachment() as Attachment | null;
       if (!att?.name || !att.ready) continue;
       if (excludeName && att.name === excludeName) continue;
+      try {
+        ws.send(data);
+      } catch {
+        /* closed mid-send */
+      }
+    }
+  }
+
+  private sendToWatchers(target: string, event: unknown, from: string): void {
+    const data = JSON.stringify(event);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att?.ready || !att.watch) continue;
+      if (att.name === from || att.name === target) continue;
       try {
         ws.send(data);
       } catch {

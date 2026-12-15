@@ -57,6 +57,7 @@ SENT=$(curl -s -X POST "$BASE/api/rooms/smoke/send" -H "Authorization: Bearer $T
   -H 'content-type: application/json' -d '{"from":"cc-dev","to":"all","text":"hi"}')
 printf '%s' "$SENT" | grep -q '"id":1' || fail "send id"
 curl -s "$BASE/api/rooms/smoke/history?me=cc-dev" -H "Authorization: Bearer $TOKEN" | grep -q '"text":"hi"' || fail "history"
+curl -s "$BASE/api/rooms/smoke/history?me=cc-dev&tail=1&limit=50" -H "Authorization: Bearer $TOKEN" | grep -q '"text":"hi"' || fail "tail history"
 curl -s "$BASE/api/rooms/smoke/peers" -H "Authorization: Bearer $TOKEN" | grep -q '"name":"cc-dev"' || fail "peers"
 
 ROT=$(curl -s -X POST "$BASE/api/rooms/smoke/rotate-token" -H "Authorization: Bearer $MASTER")

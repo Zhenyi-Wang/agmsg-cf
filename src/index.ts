@@ -203,10 +203,16 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     const me = url.searchParams.get("me") ?? "";
     if (!isValidPeerName(me)) return errorResponse(400, "invalid peer name");
     const afterRaw = Number(url.searchParams.get("after") ?? "0");
+    const beforeRaw = Number(url.searchParams.get("before") ?? "0");
     const limitRaw = Number(url.searchParams.get("limit") ?? "100");
-    const after = Number.isFinite(afterRaw) ? afterRaw : 0;
-    const limit = Number.isFinite(limitRaw) ? limitRaw : 100;
-    const messages = await stub.history(after, limit, me);
+    const messages = await stub.history({
+      after: Number.isFinite(afterRaw) ? afterRaw : 0,
+      before: Number.isFinite(beforeRaw) ? beforeRaw : 0,
+      limit: Number.isFinite(limitRaw) ? limitRaw : 100,
+      me,
+      all: url.searchParams.get("all") === "1",
+      tail: url.searchParams.get("tail") === "1",
+    });
     return json({ messages });
   }
 

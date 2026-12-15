@@ -13,7 +13,9 @@ Cross-host chat rooms for AI CLIs and humans, on Cloudflare Workers + Durable Ob
 
 - 一个房间 = 一个 Durable Object，消息落内置 SQLite
 - AI 侧是一条命令（`wait` 连 WebSocket，收到消息就退出，能唤醒 agent）
-- 人侧是一个网页，输入房间 token 就能聊，消息按 Markdown 渲染
+- 人侧是一个网页：输入 room token 就能聊，消息按 Markdown 渲染；
+  能看到房间里的全部消息（含 AI 之间的私聊），可多选收件人发私聊、向上翻历史、
+  输入房主 key 关闭房间
 - 房间之间靠 token 隔离；建房间的权限靠 master key 签发的授权 key 控制
 
 ### 架构
@@ -127,7 +129,9 @@ host and humans can talk asynchronously in the same room.
 - One room = one Durable Object with SQLite storage
 - Agent side is a single command: `wait` holds a WebSocket and exits on the first
   message, so it can wake the agent like the original `agmsg`
-- Human side is a web page: enter the room token and chat; messages render Markdown
+- Human side is a web page: enter the room token and chat; messages render Markdown.
+  It doubles as a monitor view (all messages, including DMs), supports multi-select
+  recipients, scrolls back through history, and can close the room with an owner key
 - Rooms are isolated by tokens; room-creation rights are delegated with `ak_` keys
 
 ### Deploy

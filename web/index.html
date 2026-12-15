@@ -40,7 +40,11 @@
     background: var(--panel); overflow-y: auto; font-size: 13px;
   }
   aside .label { color: var(--muted); margin: 8px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-  aside li { list-style: none; padding: 3px 0; display: flex; gap: 6px; align-items: baseline; }
+  aside li {
+    list-style: none; padding: 3px 6px; margin: 0 -6px; border-radius: 8px;
+    display: flex; gap: 6px; align-items: baseline; cursor: pointer;
+  }
+  aside li:hover { background: var(--bg); }
   aside li .dot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; flex: none; }
   aside li.online .dot { background: #22c55e; }
   aside li .note { color: var(--muted); font-size: 12px; }
@@ -71,6 +75,22 @@
   .msg .text pre code { background: none; padding: 0; }
   .msg .text a { color: var(--accent); }
   .msg .text hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+  .divider {
+    align-self: center; font-size: 11px; color: var(--muted);
+    padding: 2px 10px; border-radius: 999px; background: var(--panel);
+    border: 1px solid var(--line); margin: 4px 0;
+  }
+  .msg.dm { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-color: var(--accent); }
+  .msg .badge {
+    display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 4px;
+    background: var(--accent); color: #fff; margin-right: 4px;
+  }
+  .recipients { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; background: var(--panel); }
+  .chip {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   footer { display: flex; gap: 8px; padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   footer textarea {
     flex: 1; resize: none; height: 42px; padding: 10px 12px; border-radius: 10px;
@@ -101,6 +121,7 @@
 <header>
   <h1 id="title">agmsg-cf</h1>
   <button id="relogin" class="link" hidden>登录</button>
+  <button id="close-room" class="link" hidden>关闭房间</button>
   <span class="status off" id="status">未连接</span>
 </header>
 <main>
@@ -110,10 +131,25 @@
   </aside>
   <section id="log" aria-live="polite"></section>
 </main>
+<div class="recipients" id="recipients" aria-label="收件人"></div>
 <footer>
   <textarea id="input" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
   <button id="send" disabled>发送</button>
 </footer>
+
+<dialog id="close-dialog">
+  <form id="close-form">
+    <h2>关闭房间</h2>
+    <p>房间内所有消息会被删除，无法恢复。需要房主 key 或 master key。</p>
+    <label for="f-close-key">Key</label>
+    <input id="f-close-key" type="password" autocomplete="off" spellcheck="false">
+    <p id="close-error" style="color:#ef4444;display:none"></p>
+    <div class="row">
+      <button type="button" id="close-cancel">取消</button>
+      <button type="submit">确认关闭</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="setup">
   <form method="dialog" id="setup-form">
@@ -160,11 +196,16 @@
   };
 
   const $log = document.getElementById("log");
+  const $recipients = document.getElementById("recipients");
   const $peers = document.getElementById("peers");
   const $input = document.getElementById("input");
   const $send = document.getElementById("send");
   const $status = document.getElementById("status");
   const $relogin = document.getElementById("relogin");
+  const $closeRoom = document.getElementById("close-room");
+  const closeDialog = document.getElementById("close-dialog");
+  const $closeKey = document.getElementById("f-close-key");
+  const $closeError = document.getElementById("close-error");
   const dialog = document.getElementById("setup");
   const $name = document.getElementById("f-name");
   const $token = document.getElementById("f-token");
@@ -181,6 +222,12 @@
   let retry = null;
   let maxId = 0;
   let seen = new Set();
+  let oldestId = Infinity;
+  let hasOlder = true;
+  let loadingOlder = false;
+  let recipients = new Set();
+  let peersState = [];
+  const dmRows = new Map();
 
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -254,20 +301,62 @@
     return out.join("");
   }
 
-  function addMessage(m, own) {
-    if (seen.has(m.id)) return;
-    seen.add(m.id);
+  function updateMeta(el, m) {
+    const meta = el.querySelector(".meta");
+    if (!meta) return;
+    meta.textContent = "";
+    meta.append(`${m.from} · ${fmtTime(m.ts)}`);
+    const targets = el.dataset.targets;
+    if (targets) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "私聊";
+      meta.append(" ", badge, ` → ${targets.split(",").join(", ")}`);
+    }
+  }
+
+  function messageNode(m, own) {
     const el = document.createElement("div");
-    el.className = "msg" + (own ? " own" : "") + (m.to && m.to !== "all" && !own ? " direct" : "");
+    const isDirect = m.to !== "all";
+    el.className = "msg" + (own ? " own" : "") + (isDirect ? " dm" : "");
+    el.dataset.key = `${m.from}|${m.ts}|${m.text}`;
+    if (isDirect) el.dataset.targets = m.to;
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `${m.from} · ${fmtTime(m.ts)}` + (m.to === "all" ? "" : ` · 私信`);
     const text = document.createElement("div");
     text.className = "text";
     text.innerHTML = renderMarkdown(m.text);
     el.append(meta, text);
+    updateMeta(el, m);
+    return el;
+  }
+
+  // Returns a new node, or null when the message was already shown or merged into
+  // an identical direct message sent to several recipients.
+  function nodeFor(m, own) {
+    if (seen.has(m.id)) return null;
+    seen.add(m.id);
+    if (m.id < oldestId) oldestId = m.id;
+    const key = `${m.from}|${m.ts}|${m.text}`;
+    const existing = m.to !== "all" ? dmRows.get(key) : null;
+    if (existing) {
+      const targets = new Set((existing.dataset.targets || "").split(",").filter(Boolean));
+      targets.add(m.to);
+      existing.dataset.targets = [...targets].join(",");
+      updateMeta(existing, m);
+      return null;
+    }
+    const el = messageNode(m, own);
+    if (m.to !== "all") dmRows.set(key, el);
+    return el;
+  }
+
+  function addMessage(m, own) {
+    const nearBottom = $log.scrollHeight - $log.scrollTop - $log.clientHeight < 90;
+    const el = nodeFor(m, own);
+    if (!el) return;
     $log.append(el);
-    $log.scrollTop = $log.scrollHeight;
+    if (nearBottom || own) $log.scrollTop = $log.scrollHeight;
     if (!own && m.id > cursor) {
       cursor = m.id;
       store.set(K.cursor(name), String(cursor));
@@ -275,10 +364,14 @@
   }
 
   function renderPeers(peers) {
+    peersState = peers;
+    renderRecipients();
     $peers.innerHTML = "";
     for (const p of peers) {
       const li = document.createElement("li");
       li.className = p.online ? "online" : "";
+      li.title = `点击插入 @${p.name}`;
+      li.addEventListener("click", () => insertMention(p.name));
       const dot = document.createElement("span");
       dot.className = "dot";
       const label = document.createElement("span");
@@ -294,6 +387,47 @@
     }
   }
 
+  function renderRecipients() {
+    $recipients.innerHTML = "";
+    const chip = (label, on, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (on ? " on" : "");
+      b.textContent = label;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    $recipients.append(
+      chip("全体", recipients.size === 0, () => {
+        recipients.clear();
+        renderRecipients();
+      }),
+    );
+    for (const p of peersState) {
+      if (p.name === name) continue;
+      $recipients.append(
+        chip(p.name, recipients.has(p.name), () => {
+          if (recipients.has(p.name)) recipients.delete(p.name);
+          else recipients.add(p.name);
+          renderRecipients();
+        }),
+      );
+    }
+  }
+
+  function insertMention(peerName) {
+    const el = $input;
+    const pos = el.selectionStart ?? el.value.length;
+    const before = el.value.slice(0, pos);
+    const after = el.value.slice(pos);
+    const pad = before && !/\s$/.test(before) ? " " : "";
+    const inserted = `${pad}@${peerName} `;
+    el.value = before + inserted + after;
+    const caret = pos + inserted.length;
+    el.focus();
+    el.setSelectionRange(caret, caret);
+  }
+
   function setStatus(on, text) {
     $status.className = "status " + (on ? "on" : "off");
     $status.textContent = text;
@@ -304,7 +438,9 @@
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     ws = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(room)}`);
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "hello", token, name, cursor: cursor ?? 0, instance }));
+      ws.send(
+        JSON.stringify({ type: "hello", token, name, cursor: cursor ?? 0, instance, watch: "all" }),
+      );
     };
     ws.onmessage = (ev) => {
       let f;
@@ -322,6 +458,7 @@
         if (f.truncated) setStatus(true, `${name} · 部分历史已清理`);
         renderPeers(f.peers || []);
         $relogin.hidden = true;
+        $closeRoom.hidden = false;
         setStatus(true, name);
         $input.disabled = false;
         $send.disabled = false;
@@ -356,7 +493,7 @@
       const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: name, to: "all", text }),
+        body: JSON.stringify({ from: name, to: recipients.size ? [...recipients].join(",") : "all", text }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
@@ -367,12 +504,65 @@
     }
   }
 
+  async function loadHistory() {
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room)}/history?me=${encodeURIComponent(name)}&all=1&tail=1&limit=50`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.messages || [];
+      for (const m of list) addMessage(m, m.from === name);
+      if (list.length < 50) hasOlder = false;
+      if (list.length) {
+        const div = document.createElement("div");
+        div.className = "divider";
+        div.textContent = "以上是历史消息";
+        $log.append(div);
+      }
+    } catch {
+      /* history is best-effort */
+    }
+  }
+
+  async function loadOlder() {
+    if (loadingOlder || !hasOlder || oldestId === Infinity) return;
+    loadingOlder = true;
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room)}/history?me=${encodeURIComponent(name)}&all=1&before=${oldestId}&limit=50`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) return;
+      const list = (await res.json()).messages || [];
+      if (!list.length) {
+        hasOlder = false;
+        return;
+      }
+      if (list.length < 50) hasOlder = false;
+      const prevHeight = $log.scrollHeight;
+      const prevTop = $log.scrollTop;
+      const frag = document.createDocumentFragment();
+      for (const m of list) {
+        const el = nodeFor(m, m.from === name);
+        if (el) frag.append(el);
+      }
+      $log.insertBefore(frag, $log.firstChild);
+      $log.scrollTop = $log.scrollHeight - prevHeight + prevTop;
+    } catch {
+      /* older history is best-effort */
+    } finally {
+      loadingOlder = false;
+    }
+  }
+
   async function enter() {
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/join`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ name, note: "" }),
+        body: JSON.stringify({ name, note: "人类" }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
@@ -380,10 +570,9 @@
         instance = data.instance;
         store.set(K.instance, instance);
       }
-      if (cursor === null) {
-        cursor = data.maxId;
-        store.set(K.cursor(name), String(cursor));
-      }
+      await loadHistory();
+      cursor = data.maxId;
+      store.set(K.cursor(name), String(cursor));
       if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
       connect();
     } catch (err) {
@@ -421,6 +610,42 @@
   });
   $relogin.addEventListener("click", () => openSetup());
 
+  $closeRoom.addEventListener("click", () => {
+    $closeKey.value = "";
+    $closeError.style.display = "none";
+    closeDialog.showModal();
+    $closeKey.focus();
+  });
+  document.getElementById("close-cancel").addEventListener("click", () => closeDialog.close());
+  document.getElementById("close-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const key = $closeKey.value.trim();
+    if (!key) return;
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(room)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${key}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        $closeError.textContent = data.error || `失败：${res.status}`;
+        $closeError.style.display = "block";
+        return;
+      }
+      closeDialog.close();
+      setStatus(false, "房间已关闭");
+      $input.disabled = true;
+      $send.disabled = true;
+      if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
+      $log.innerHTML = '<p style="color:#888">房间已关闭，所有消息已删除。</p>';
+    } catch (err) {
+      $closeError.textContent = `失败：${err.message}`;
+      $closeError.style.display = "block";
+    }
+  });
+  $log.addEventListener("scroll", () => {
+    if ($log.scrollTop < 40) loadOlder();
+  });
   $send.addEventListener("click", sendMessage);
   $input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey) {

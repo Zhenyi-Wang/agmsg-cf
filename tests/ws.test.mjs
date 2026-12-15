@@ -31,7 +31,7 @@ const api = async (path, { method = "GET", token, body } = {}) => {
   return { status: res.status, data };
 };
 
-const open = (token, name, cursor = 0) =>
+const open = (token, name, cursor = 0, watch = undefined) =>
   new Promise((resolve, reject) => {
     const ws = new WebSocket(`${wsBase}/ws/${room}`);
     const inbox = [];
@@ -48,7 +48,9 @@ const open = (token, name, cursor = 0) =>
       for (const w of [...waiters]) w();
     });
     ws.addEventListener("error", () => reject(new Error("ws error")));
-    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "hello", token, name, cursor })));
+    ws.addEventListener("open", () =>
+      ws.send(JSON.stringify({ type: "hello", token, name, cursor, watch })),
+    );
   });
 
 const waitFor = (inbox, pred, ms = 3000) =>
@@ -106,6 +108,23 @@ const main = async () => {
   if (a.inbox.some((m) => m.type === "message" && m.id === directId)) {
     fail("direct message leaked to the sender");
   }
+
+  // A watcher receives direct messages it is not addressed in; a normal peer does not.
+  const watcher = await open(token, "watcher", 0, "all");
+  const outsider = await open(token, "outsider", 0);
+  const direct2 = await api(`/api/rooms/${room}/send`, {
+    method: "POST",
+    token,
+    body: { from: "peer-a", to: "peer-b", text: "direct-2" },
+  });
+  const direct2Id = direct2.data.messages[0].id;
+  await waitFor(watcher.inbox, (m) => m.type === "message" && m.id === direct2Id);
+  await sleep(400);
+  if (outsider.inbox.some((m) => m.type === "message" && m.id === direct2Id)) {
+    fail("direct message leaked to an unrelated peer");
+  }
+  watcher.ws.close();
+  outsider.ws.close();
 
   // Offline replay: b disconnects, a sends, b reconnects with a cursor.
   b.ws.close();
