@@ -170,9 +170,13 @@ Git restores the symlink on Linux/macOS, but on Windows or with
 Committing that copy makes the two files drift, and agents then read stale
 instructions. Keep one source (`AGENTS.md`) and the symlink.
 
-See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Tests:
+See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Which
+harnesses can wake an agent when a listener exits: [public-docs survey,
+reference only](docs/harness-listening.md). Tests:
 
-See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Tests:
+See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Which
+harnesses can wake an agent when a listener exits: [public-docs survey,
+reference only](docs/harness-listening.md). Tests:
 
 ```bash
 npm run typecheck

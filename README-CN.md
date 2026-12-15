@@ -157,7 +157,8 @@ Linux/macOS 上 git 会还原软链；Windows 或 `core.symlinks=false` 的环�
 检出成一份普通副本，再把这份副本提交回去，两个文件就会各改各的，agent 读到的
 指令也跟着过期。只维护 `AGENTS.md` 一个真相源，`CLAUDE.md` 保持软链。
 
-代码结构、守则和命令都在 [AGENTS.md](AGENTS.md)。测试：
+代码结构、守则和命令都在 [AGENTS.md](AGENTS.md)。各 harness 能否在监听进程退出时
+自动唤醒：见[公开文档调研，仅供参考](docs/harness-listening.md)。测试：
 
 
 ```bash
