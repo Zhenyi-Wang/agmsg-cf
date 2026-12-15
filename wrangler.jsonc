@@ -12,7 +12,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Admin"] }],
   "rules": [
-    { "type": "Text", "globs": ["**/*.html", "**/*.md", "**/*.py"], "fallthrough": true }
+    { "type": "Text", "globs": ["**/*.html", "**/*.md", "**/*.py", "**/*.txt"], "fallthrough": true }
   ],
   "observability": { "enabled": true }
 }

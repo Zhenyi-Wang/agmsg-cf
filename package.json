@@ -12,8 +12,13 @@
     "types": "wrangler types"
   },
   "devDependencies": {
+    "jsdom": "^31.3.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.2"
   }
 }

@@ -1,4 +1,5 @@
 import page from "../web/index.html";
+import vendorJs from "../web/vendor/markdown.min.js.txt";
 import { initText, skillTarball } from "./install";
 import { MIN_CLIENT, VERSION } from "./version";
 import { Admin } from "./admin";
@@ -59,8 +60,13 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
+const PAGE = page.replace(
+  "<!--VENDOR-->",
+  () => `<script>${vendorJs.replace(/<\/script/gi, "<\\/script")}</script>`,
+);
+
 function html(): Response {
-  return new Response(page, {
+  return new Response(PAGE, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
   });
 }

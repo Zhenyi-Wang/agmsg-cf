@@ -101,8 +101,8 @@ node tests/ws-edge.test.mjs "$BASE" "$MASTER"
 
 echo "== page & markdown =="
 PAGE=$(curl -s "$BASE/r/smoke")
-printf '%s' "$PAGE" | grep -q "agmsg-cf" || fail "page missing title"
-printf '%s' "$PAGE" | grep -q "renderMarkdown" || fail "page missing markdown renderer"
+[[ "$PAGE" == *"agmsg-cf"* ]] || fail "page missing title"
+[[ "$PAGE" == *"renderMarkdown"* ]] || fail "page missing markdown renderer"
 node tests/markdown.test.mjs
 
 echo "== onboarding =="

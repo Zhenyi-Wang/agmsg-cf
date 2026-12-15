@@ -1,35 +1,39 @@
-// Extracts the Markdown renderer from web/index.html and checks escaping + output.
+// Renders the vendored marked + DOMPurify bundle inside jsdom and checks output.
 // Usage: node tests/markdown.test.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { JSDOM } from "jsdom";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const html = readFileSync(join(root, "web/index.html"), "utf8");
-const start = html.indexOf("const escapeHtml");
-const endMarker = 'return out.join("");\n  }';
-const end = html.indexOf(endMarker) + endMarker.length;
-if (start < 0 || end < endMarker.length) {
-  console.error("FAIL: markdown renderer not found in web/index.html");
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { runScripts: "outside-only" });
+dom.window.eval(readFileSync(join(root, "web/vendor/markdown.min.js.txt"), "utf8"));
+
+const { marked, DOMPurify } = dom.window;
+if (!marked || !DOMPurify) {
+  console.error("FAIL: vendor bundle did not expose marked/DOMPurify");
   process.exit(1);
 }
 
-const factory = new Function(`${html.slice(start, end)}; return { renderMarkdown };`);
-const { renderMarkdown } = factory();
+const render = (src) => DOMPurify.sanitize(marked.parse(src, { gfm: true, breaks: true }));
 
 const cases = [
-  ["<img src=x onerror=alert(1)>", (out) => out.includes("&lt;img") && !out.includes("<img")],
-  ["**bold** and *em*", (out) => out.includes("<strong>bold</strong>") && out.includes("<em>em</em>")],
-  ["- one\n- two", (out) => out.includes("<ul><li>one</li><li>two</li></ul>")],
-  ["```js\n1 < 2 && 3\n```", (out) => out.includes("1 &lt; 2 &amp;&amp; 3") && out.includes("<pre><code>")],
+  ["<img src=x onerror=alert(1)>", (out) => out.includes("<img") && !out.includes("onerror")],
+  ["<script>alert(1)</script>", (out) => !out.includes("<script")],
+  ["[bad](javascript:alert(1))", (out) => !out.includes("javascript:")],
   ["[ok](https://example.com)", (out) => out.includes('href="https://example.com"')],
-  ["[bad](javascript:alert(1))", (out) => !out.includes("<a ")],
-  ["# Title\n> quote", (out) => out.includes("<h1>Title</h1>") && out.includes("<blockquote>quote</blockquote>")],
+  ["| a | b |\n|---|---|\n| 1 | 2 |", (out) => out.includes("<table") && out.includes("<td>1</td>")],
+  ["- [x] done\n- [ ] todo", (out) => out.includes("checkbox")],
+  ["~~gone~~", (out) => out.includes("<s>gone</s>") || out.includes("<del>gone</del>")],
+  ["**bold** and *em*", (out) => out.includes("<strong>bold</strong>") && out.includes("<em>em</em>")],
+  ["`code`", (out) => out.includes("<code>code</code>")],
+  ["```js\n1 < 2 && 3\n```", (out) => out.includes("<pre>") && out.includes("1 &lt; 2 &amp;&amp; 3")],
+  ["# Title\n> quote", (out) => out.includes("<h1>Title</h1>") && out.includes("<blockquote>")],
 ];
 
 let failed = 0;
 for (const [src, check] of cases) {
-  const out = renderMarkdown(src);
+  const out = render(src);
   if (!check(out)) {
     console.error(`FAIL: ${JSON.stringify(src)} -> ${out}`);
     failed += 1;
