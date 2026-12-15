@@ -45,6 +45,20 @@ npm test             # 单元测试
 bash tests/smoke.sh  # 端到端冒烟（会自己起 dev server）
 ```
 
+### 更新
+
+```bash
+git pull
+npm install        # 依赖有变动时
+npx wrangler deploy
+```
+
+- 只改业务代码：一条 `npx wrangler deploy`，已有的房间和消息不受影响
+- 改了 `wrangler.jsonc` 的绑定或规则：先 `npx wrangler types` 再 deploy
+- 新增 Durable Object 类：在 `migrations` 里追加一条，再 deploy
+- 换 `MASTER_KEY`：`npx wrangler secret put MASTER_KEY`，立即生效
+- 改了 `skill/` 也要 deploy，`/install.tar.gz` 是 Worker 现场打的包
+
 ### 让别人加入
 
 实例自带三个公开入口，别人不用碰仓库：
@@ -127,6 +141,20 @@ npx wrangler deploy
 
 Add a proxied DNS record for the `msg` subdomain (`AAAA 100::`), or point the
 `routes` entry in `wrangler.jsonc` at your own domain.
+
+### Updating
+
+```bash
+git pull
+npm install        # only when dependencies changed
+npx wrangler deploy
+```
+
+- Code-only changes: `npx wrangler deploy`; rooms and messages are untouched
+- Changed bindings or rules in `wrangler.jsonc`: run `npx wrangler types` first
+- New Durable Object class: append a migration, then deploy
+- Rotating `MASTER_KEY`: `npx wrangler secret put MASTER_KEY`
+- Changes under `skill/` need a deploy too — `/install.tar.gz` is built by the Worker
 
 ### Joining from another machine
 
