@@ -1,5 +1,6 @@
 // Renders the vendored marked + DOMPurify bundle inside jsdom and checks output.
-// Usage: node tests/markdown.test.mjs
+// 在 jsdom 里跑打包好的 marked + DOMPurify，检查渲染结果。
+// Usage / 用法: node tests/markdown.test.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

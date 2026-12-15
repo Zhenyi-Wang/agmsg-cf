@@ -21,9 +21,9 @@ function tarEntry({ name, data }: TarFile): Uint8Array {
   writeString(header, 108, 8, octal(0, 8));
   writeString(header, 116, 8, octal(0, 8));
   writeString(header, 124, 12, octal(payload.length, 12));
-  writeString(header, 136, 12, octal(0, 12)); // fixed mtime keeps the tarball stable
+  writeString(header, 136, 12, octal(0, 12)); // Fixed mtime keeps the tarball stable / 固定时间戳，让每次打包结果一致
   header.fill(0x20, 148, 156);
-  header[156] = "0".charCodeAt(0); // regular file
+  header[156] = "0".charCodeAt(0); // Regular file / 普通文件
   writeString(header, 257, 6, "ustar\0");
   writeString(header, 263, 2, "00");
   writeString(header, 265, 32, "root");
@@ -50,7 +50,7 @@ function buildTar(files: TarFile[]): Uint8Array {
     out.set(part, offset);
     offset += part.length;
   }
-  return out; // trailing 1024 zero bytes already present
+  return out; // Trailing 1024 zero bytes already present / 尾部 1024 字节零块已包含在内
 }
 
 export async function skillTarball(): Promise<Uint8Array<ArrayBuffer>> {

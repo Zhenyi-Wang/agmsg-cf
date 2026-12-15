@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test against a local wrangler dev instance.
+# 针对本地 wrangler dev 的端到端冒烟测试。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

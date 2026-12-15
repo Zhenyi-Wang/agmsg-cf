@@ -1,5 +1,6 @@
 // Edge cases: large replay, token rotation closing sockets, room instance reset.
-// Usage: node tests/ws-edge.test.mjs <base-url> <master-key>
+// 边界用例：大批量回放、轮换 token 断开连接、房间重建后实例重置。
+// Usage / 用法: node tests/ws-edge.test.mjs <base-url> <master-key>
 
 const base = process.argv[2] ?? "http://127.0.0.1:8787";
 const master = process.argv[3] ?? "dev-master";
@@ -52,6 +53,7 @@ const main = async () => {
   await api(`/api/rooms/${room}/join`, { method: "POST", token, body: { name: "bulk" } });
 
   // Replay must walk past the 500-row batch limit instead of dropping the middle.
+  // 回放必须跨过 500 条分批上限，不能丢掉中间那段。
   const total = 520;
   for (let i = 0; i < total; i++) {
     const sent = await api(`/api/rooms/${room}/send`, {
@@ -73,6 +75,7 @@ const main = async () => {
   if (!instance) fail("ready frame missing instance");
 
   // Rotating the token must drop existing sockets.
+  // 轮换 token 必须断开已有连接。
   const closed = new Promise((resolve) => {
     bulk.ws.addEventListener("close", (ev) => resolve(ev.code));
     setTimeout(() => resolve(0), 6000);
@@ -82,6 +85,7 @@ const main = async () => {
   if ((await closed) !== 1008) fail("rotate did not close the live socket");
 
   // Recreating the room gives a new instance; stale cursors must reset.
+  // 房间重建后 instance 变化，旧游标必须重置。
   if ((await api(`/api/rooms/${room}`, { method: "DELETE", token: master })).status !== 200) {
     fail("delete failed");
   }

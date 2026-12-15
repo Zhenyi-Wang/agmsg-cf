@@ -74,7 +74,7 @@ export class Room extends DurableObject<AppEnv> {
       if (!row) return false;
       return row.v === (await sha256Hex(token));
     } catch {
-      return false; // destroyed room: schema gone
+      return false; // Destroyed room: schema is gone / 房间已删除，表结构不存在
     }
   }
 
@@ -276,6 +276,7 @@ export class Room extends DurableObject<AppEnv> {
 
     // Replay in bounded batches until caught up; the DO is single-threaded, so no
     // live message can slip between batches.
+    // 分批回放直到追平；DO 单线程执行，实时消息插不进批次之间。
     for (;;) {
       const batch = this.ctx.storage.sql
         .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
@@ -329,7 +330,7 @@ export class Room extends DurableObject<AppEnv> {
         .toArray()
         .map((p) => ({ name: p.name, note: p.note, online: online.has(p.name) }));
     } catch {
-      return []; // room destroyed: tables are gone, sockets are closing
+      return []; // Room destroyed: tables are gone, sockets are closing / 房间已删除：表没了，连接正在关闭
     }
   }
 

@@ -325,6 +325,7 @@
   }
 
   // Markdown is rendered by marked and sanitized by DOMPurify (both bundled).
+  // Markdown 由 marked 渲染、DOMPurify 过滤，两者都已打包进页面。
   function renderMarkdown(src) {
     try {
       return DOMPurify.sanitize(marked.parse(src, { gfm: true, breaks: true }));
@@ -365,6 +366,7 @@
 
   // Returns a new node, or null when the message was already shown or merged into
   // an identical direct message sent to several recipients.
+  // 返回新节点；消息已显示过、或合并进同一条多人私聊时返回 null。
   function nodeFor(m, own) {
     if (seen.has(m.id)) return null;
     seen.add(m.id);

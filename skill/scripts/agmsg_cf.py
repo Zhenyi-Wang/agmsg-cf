@@ -3,7 +3,10 @@
 # requires-python = ">=3.10"
 # dependencies = ["websockets>=13"]
 # ///
-"""agmsg-cf — cross-host chat rooms for AI CLIs and humans."""
+"""agmsg-cf — cross-host chat rooms for AI CLIs and humans.
+
+agmsg-cf：给 AI CLI 和人用的跨主机聊天室。
+"""
 
 from __future__ import annotations
 
@@ -57,7 +60,10 @@ def peer_cursor(cfg: dict, room: str, name: str) -> int | None:
 
 @contextlib.contextmanager
 def config_session():
-    """Locked read-modify-write so concurrent identities do not clobber each other."""
+    """Locked read-modify-write so concurrent identities do not clobber each other.
+
+    加锁的读-改-写，避免多个身份进程互相覆盖配置。
+    """
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     lock_path = CONFIG_PATH.with_name(CONFIG_PATH.name + ".lock")
     with open(lock_path, "a", encoding="utf-8") as fh:
@@ -124,7 +130,7 @@ def fmt_msg(m: dict) -> str:
     return f"[{ts}] {m['from']} -> {m['to']}: {m['text']}"
 
 
-# ---------------- commands ----------------
+# ---------------- commands / 命令 ----------------
 
 
 def cmd_login(args: argparse.Namespace) -> int:

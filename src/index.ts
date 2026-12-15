@@ -126,10 +126,10 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
 }
 
 async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response> {
-  const path = url.pathname.slice(4); // drop "/api"
+  const path = url.pathname.slice(4); // Drop "/api" / 去掉 /api 前缀
   const method = req.method;
 
-  // ---- admin keys ----
+  // ---- admin keys / 授权 key ----
   if (path === "/admin/keys") {
     const earlyBody = method === "POST" ? await readBody(req) : undefined;
     const auth = await authenticate(req, env, earlyBody ?? undefined);
@@ -154,7 +154,7 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     return ok ? json({ ok: true }) : errorResponse(404, "key not found");
   }
 
-  // ---- rooms collection ----
+  // ---- rooms collection / 房间集合 ----
   if (path === "/rooms") {
     const earlyBody = method === "POST" ? await readBody(req) : undefined;
     if (method === "POST" && !earlyBody) return errorResponse(400, "invalid body");
@@ -176,7 +176,7 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     return errorResponse(405, "method not allowed");
   }
 
-  // ---- single room ----
+  // ---- single room / 单个房间 ----
   const m = path.match(/^\/rooms\/([^/]+)(?:\/([a-z-]+))?$/);
   if (!m) return errorResponse(404, "not found");
   const room = decodePath(m[1] ?? "");

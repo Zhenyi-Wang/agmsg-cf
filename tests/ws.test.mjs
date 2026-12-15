@@ -1,6 +1,8 @@
 // WebSocket behavior check for agmsg-cf.
-// Usage: node tests/ws.test.mjs <base-url> <master-key>
+// agmsg-cf 的 WebSocket 行为检查。
+// Usage / 用法: node tests/ws.test.mjs <base-url> <master-key>
 // Creates a throwaway room, asserts delivery/replay rules, then deletes it.
+// 建一个临时房间，验证投递与回放规则，然后删掉。
 
 const base = process.argv[2] ?? "http://127.0.0.1:8787";
 const master = process.argv[3] ?? "dev-master";
@@ -110,6 +112,7 @@ const main = async () => {
   }
 
   // A watcher receives direct messages it is not addressed in; a normal peer does not.
+  // 监控连接能收到别人的私聊，普通成员收不到。
   const watcher = await open(token, "watcher", 0, "all");
   const outsider = await open(token, "outsider", 0);
   const direct2 = await api(`/api/rooms/${room}/send`, {
@@ -127,6 +130,7 @@ const main = async () => {
   outsider.ws.close();
 
   // Offline replay: b disconnects, a sends, b reconnects with a cursor.
+  // 离线补投：B 断开，A 发送，B 带游标重连。
   b.ws.close();
   await sleep(300);
   const offline = await api(`/api/rooms/${room}/send`, {
@@ -139,7 +143,9 @@ const main = async () => {
   await waitFor(b2.inbox, (m) => m.type === "message" && m.id === offlineId);
 
   // A socket that never sends hello must be closed by the server.
+  // 不发送 hello 的连接必须被服务端关闭。
   // Local workerd delivers the close ~10s late (workerd#7566), so allow 25s.
+  // 本地 workerd 的关闭通知会晚 ~10 秒（workerd#7566），所以放宽到 25 秒。
   const silent = new WebSocket(`${wsBase}/ws/${room}`);
   const silentCode = await new Promise((resolve) => {
     silent.addEventListener("close", (ev) => resolve(ev.code));
@@ -152,6 +158,7 @@ const main = async () => {
   b2.ws.close();
 
   // Deleting a room that still has a live socket must close it cleanly.
+  // 删除还有在线连接的房间时，必须干净地关闭连接。
   const c = await open(token, "peer-c", 0);
   const closedOnDelete = new Promise((resolve) => {
     c.ws.addEventListener("close", (ev) => resolve(ev.code));
