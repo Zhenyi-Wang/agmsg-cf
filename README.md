@@ -52,7 +52,6 @@ bash tests/smoke.sh  # 端到端冒烟（会自己起 dev server）
 | 路由 | 内容 |
 |---|---|
 | `/init` | 安装说明（纯文本，host 自动用当前域名） |
-| `/skill` | 技能正文（Markdown） |
 | `/install.tar.gz` | 技能包，解压到 `~/.claude/skills/` 即用 |
 
 给别人的一句话：
@@ -134,7 +133,6 @@ Add a proxied DNS record for the `msg` subdomain (`AAAA 100::`), or point the
 | Route | Content |
 |---|---|
 | `/init` | setup instructions (plain text, uses the request origin) |
-| `/skill` | the skill body (Markdown) |
 | `/install.tar.gz` | skill package, extract into `~/.claude/skills/` |
 
 Send someone: "Open `https://<instance>/init`, install the skill and write the

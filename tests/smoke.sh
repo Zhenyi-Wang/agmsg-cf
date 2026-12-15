@@ -107,7 +107,6 @@ node tests/markdown.test.mjs
 echo "== onboarding =="
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
 curl -s "$BASE/init?room=smoke" | grep -q "加入房间 smoke" || fail "init page missing room step"
-curl -s "$BASE/skill" | grep -q "agmsg-cf" || fail "skill route empty"
 curl -s "$BASE/install.tar.gz" -o /tmp/agmsg-smoke.tar.gz || fail "tarball download"
 tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL.md" || fail "tarball missing SKILL.md"
 tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/scripts/agmsg_cf.py" || fail "tarball missing CLI"

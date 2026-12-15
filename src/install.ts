@@ -52,10 +52,6 @@ function buildTar(files: TarFile[]): Uint8Array {
   return out; // trailing 1024 zero bytes already present
 }
 
-export function skillText(): string {
-  return skillMd;
-}
-
 export async function skillTarball(): Promise<Uint8Array<ArrayBuffer>> {
   const tar = buildTar([
     { name: "agmsg-cf/SKILL.md", data: skillMd },
