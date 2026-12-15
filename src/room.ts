@@ -187,8 +187,10 @@ export class Room extends DurableObject<AppEnv> {
   }
 
   async destroy(): Promise<void> {
+    const notice = JSON.stringify({ type: "closed", reason: "room closed" });
     for (const ws of this.ctx.getWebSockets()) {
       try {
+        ws.send(notice);
         ws.close(1001, "room closed");
       } catch {
         /* already closed */

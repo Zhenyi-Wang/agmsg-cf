@@ -274,6 +274,7 @@
   let notifyOn = store.get(K.notify) === "1";
   let unread = 0;
   let notificationsArmed = false;
+  let roomClosed = false;
   const dmRows = new Map();
 
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -289,6 +290,7 @@
       key: "Key", confirmClose: "确认关闭", dm: "私聊", humanNote: "人类",
       historyDivider: "以上是历史消息", truncated: "部分历史已清理",
       notifyOn: "通知已开", notifyOff: "开启通知", closed: "房间已关闭",
+      closedNotice: "房间已被创建者关闭，消息已清空。",
       needToken: "房间 {room} 需要 token 才能进入",
     },
     en: {
@@ -302,6 +304,7 @@
       key: "Key", confirmClose: "Close it", dm: "Private", humanNote: "human",
       historyDivider: "Earlier messages", truncated: "some history was pruned",
       notifyOn: "Notifications on", notifyOff: "Enable notifications", closed: "Room closed",
+      closedNotice: "The room was closed by its owner; messages are gone.",
       needToken: "Room {room} requires a token",
     },
   };
@@ -542,6 +545,8 @@
         addMessage(f, false);
       } else if (f.type === "presence") {
         renderPeers(f.peers || []);
+      } else if (f.type === "closed") {
+        markClosed();
       } else if (f.type === "error") {
         setStatus(false, f.error || "鉴权失败");
         token = "";
@@ -552,6 +557,7 @@
     ws.onclose = () => {
       $input.disabled = true;
       $send.disabled = true;
+      if (roomClosed) return;
       if (!token) {
         setStatus(false, "未登录");
         return;
@@ -571,6 +577,10 @@
         headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ from: name, to: recipients.size ? [...recipients].join(",") : "all", text }),
       });
+      if (res.status === 404) {
+        markClosed();
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
       for (const m of data.messages) addMessage(m, true);
@@ -636,6 +646,20 @@
     }
   }
 
+  function markClosed() {
+    roomClosed = true;
+    if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
+    setStatus(false, t("closed"));
+    $input.disabled = true;
+    $send.disabled = true;
+    $closeRoom.hidden = true;
+    $recipients.innerHTML = "";
+    const note = document.createElement("div");
+    note.className = "divider";
+    note.textContent = t("closedNotice");
+    $log.append(note);
+  }
+
   async function enter() {
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/join`, {
@@ -643,6 +667,10 @@
         headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ name, note: t("humanNote") }),
       });
+      if (res.status === 404) {
+        markClosed();
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
       if (data.instance) {

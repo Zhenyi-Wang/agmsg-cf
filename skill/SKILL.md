@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.2.4
+本技能版本 / skill version: 0.2.5
 
 ## Version check (blocking, once per session)
 

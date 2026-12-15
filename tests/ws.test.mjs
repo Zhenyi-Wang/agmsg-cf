@@ -168,6 +168,7 @@ const main = async () => {
   if (deleted.status !== 200) fail(`delete: ${deleted.status}`);
   const code = await closedOnDelete;
   if (code === 0) fail("live socket survived room deletion");
+  if (!c.inbox.some((m) => m.type === "closed")) fail("no closed frame before disconnect");
   console.log("WS OK");
 };
 

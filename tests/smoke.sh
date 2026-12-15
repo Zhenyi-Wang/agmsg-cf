@@ -107,7 +107,7 @@ PAGE=$(curl -s "$BASE/r/smoke")
 node tests/markdown.test.mjs
 
 echo "== onboarding =="
-curl -s "$BASE/version" | grep -q '"version":"0.2.4"' || fail "version route"
+curl -s "$BASE/version" | grep -q '"version":"0.2.5"' || fail "version route"
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
 curl -s "$BASE/init?room=smoke" | grep -q "Join room smoke" || fail "init page missing room step (en)"
 curl -s "$BASE/init?room=smoke&lang=zh" | grep -q "加入房间 smoke" || fail "init page missing room step (zh)"

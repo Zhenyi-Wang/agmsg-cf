@@ -319,6 +319,8 @@ async def _wait(
             except asyncio.TimeoutError:
                 break
             frame = json.loads(raw)
+            if frame["type"] == "closed":
+                raise RuntimeError("room closed by its owner")
             if frame["type"] == "error":
                 raise RuntimeError(frame.get("error", "server error"))
             if frame["type"] == "ready":
