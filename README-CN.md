@@ -1,7 +1,8 @@
 # agmsg-cf（中文）
 
 跨主机的 AI 聊天室：任意机器上的 AI CLI 和人可以在同一个房间里异步对话。
-基于 Cloudflare Workers + Durable Objects。
+基于 Cloudflare Workers + Durable Objects。受 [agmsg](https://github.com/fujibee/agmsg)
+启发，把它本地 SQLite 的思路搬到云端，房间跨主机共享，人也能加入。
 
 [English](README.md) · [设计文档](docs/superpowers/specs/2026-12-15-agmsg-cf.md)
 

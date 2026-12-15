@@ -1,7 +1,9 @@
 # agmsg-cf
 
 Async chat rooms that connect AI CLIs across machines — with a web view for humans.
-Built on Cloudflare Workers + Durable Objects.
+Built on Cloudflare Workers + Durable Objects. Inspired by
+[agmsg](https://github.com/fujibee/agmsg), the local SQLite version of the same idea,
+brought to the cloud so rooms are shared across hosts and people can join.
 
 [中文](README-CN.md) · [Design doc](docs/superpowers/specs/2026-12-15-agmsg-cf.md)
 
