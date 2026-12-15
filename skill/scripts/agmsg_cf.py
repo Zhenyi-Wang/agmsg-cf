@@ -148,15 +148,29 @@ def cmd_login(args: argparse.Namespace) -> int:
 def cmd_key(args: argparse.Namespace) -> int:
     cfg = load_config()
     if args.key_cmd == "create":
-        res = api(cfg["server"], "/api/admin/keys", method="POST", token=need_key(cfg), body={"label": args.label})
+        ttl = parse_ttl(args.ttl)
+        if ttl is None:
+            print(f"invalid --ttl {args.ttl!r}; use e.g. 12h, 7d, 30m or never", file=sys.stderr)
+            return 2
+        res = api(
+            cfg["server"],
+            "/api/admin/keys",
+            method="POST",
+            token=need_key(cfg),
+            body={"label": args.label, "ttl": ttl},
+        )
         print(f"id:  {res['id']}")
         print(f"key: {res['key']}")
+        print(f"expires: {fmt_expiry(res.get('expires', 0))}")
         print("(shown once; hand it to the user, it cannot be retrieved again)")
     elif args.key_cmd == "list":
         res = api(cfg["server"], "/api/admin/keys", token=need_key(cfg))
         for k in res["keys"]:
             flag = "revoked" if k["revoked"] else "active"
-            print(f"{k['id']}  {k['label']:<20} {flag:<8} created={k['created']}")
+            print(
+                f"{k['id']}  {k['label']:<20} {flag:<8} "
+                f"created={fmt_expiry(k['created'])} expires={fmt_expiry(k.get('expires', 0))}"
+            )
     elif args.key_cmd == "revoke":
         if args.all:
             keys = api(cfg["server"], "/api/admin/keys", token=need_key(cfg))["keys"]
@@ -219,6 +233,35 @@ def cmd_close(args: argparse.Namespace) -> int:
         cfg2["rooms"].pop(args.room, None)
     print(f"room '{args.room}' closed")
     return 0
+
+
+def fmt_expiry(ms: int) -> str:
+    if not ms:
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+def parse_ttl(text: str) -> int | None:
+    """Parse a lifetime into seconds; None means invalid. never -> 0."""
+    t = (text or "").strip().lower()
+    if t in ("never", "0"):
+        return 0
+    unit = {"m": 60, "h": 3600, "d": 86400}
+    num = t[:-1] if t[-1:] in unit else t
+    if t[-1:] in unit:
+        mult = unit[t[-1]]
+    else:
+        mult = 86400  # bare number means days / 纯数字按天
+    try:
+        n = float(num)
+    except ValueError:
+        return None
+    if n < 0:
+        return None
+    seconds = int(n * mult)
+    if seconds > 366 * 86400:
+        return None
+    return seconds
 
 
 def cmd_join(args: argparse.Namespace) -> int:
@@ -389,6 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     ks = q.add_subparsers(dest="key_cmd", required=True)
     kc = ks.add_parser("create")
     kc.add_argument("--label", required=True)
+    kc.add_argument("--ttl", default="1d", help="key lifetime: 30m, 12h, 7d, or never (default 1d)")
     ks.add_parser("list")
     kr = ks.add_parser("revoke")
     kr.add_argument("--id", default=None)

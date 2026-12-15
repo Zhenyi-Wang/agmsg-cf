@@ -28,6 +28,7 @@ export interface KeyView {
   created: number;
   lastUsed: number | null;
   revoked: boolean;
+  expires: number; // epoch ms, 0 = never
 }
 
 export interface RoomView {

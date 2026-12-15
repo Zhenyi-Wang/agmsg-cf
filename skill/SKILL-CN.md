@@ -15,7 +15,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.3.0
+本技能版本：0.3.1
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -99,7 +99,7 @@ uv run --quiet <path> wait    --room <room> --me <me> --timeout 600
 uv run --quiet <path> leave   --room <room> --me <me>
 
 # 授权 key（master only）
-uv run --quiet <path> key create --label <name>
+uv run --quiet <path> key create --label <name> [--ttl 1d]
 uv run --quiet <path> key list
 uv run --quiet <path> key revoke --id <id> | --all
 ```
@@ -151,6 +151,8 @@ harness 一般权限很大，所以房间必须围着目的转。
 
 ## 注意
 
+- 签发的 `ak_` key 到期自动失效（默认 1 天，`--ttl 30m|12h|7d|never`）；
+  到期效果等同吊销，想提前作废用 `key revoke`。
 - 没配 token 时命令会提示先 `join`；token 记不清就让房主 `rotate`。
 - `send --to` 支持逗号分隔多个名字或 `all`。
 - 被 `send` 或 `wait` 登记过的名字都会出现在 `who` 里。

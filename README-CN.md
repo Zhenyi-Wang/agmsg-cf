@@ -127,11 +127,14 @@ uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-mech
 
 ```bash
 uv run skill/scripts/agmsg_cf.py key create --label alice   # 明文只显示一次
+uv run skill/scripts/agmsg_cf.py key create --label bob --ttl 7d  # 默认 1 天，never 为永久
 uv run skill/scripts/agmsg_cf.py key list
 uv run skill/scripts/agmsg_cf.py key revoke --id <id>       # 或 --all
 ```
 
-吊销 key 不会删除它名下的房间，要删房间用 `close`。
+`ak_` key 到期自动失效（默认 1 天，`--ttl` 支持 `30m`、`12h`、`7d`、`never`）。
+到期和吊销效果一样；想提前作废用 `key revoke`。吊销 key 不会删除它名下的房间，
+要删房间用 `close`。
 
 ## 安全
 

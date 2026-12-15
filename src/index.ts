@@ -137,6 +137,17 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
     return handleApi(req, env, url);
 }
 
+// Key lifetime in seconds. Default one day, 0 = never, max one year.
+// 授权 key 有效期（秒）：默认 1 天，0 表示永久，上限 1 年。
+const DEFAULT_KEY_TTL = 86400;
+const MAX_KEY_TTL = 366 * 86400;
+function keyTtl(v: unknown): number | null {
+  if (v === undefined || v === null || v === "") return DEFAULT_KEY_TTL;
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_KEY_TTL) return null;
+  return n;
+}
+
 async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response> {
   const path = url.pathname.slice(4); // Drop "/api" / 去掉 /api 前缀
   const method = req.method;
@@ -150,8 +161,10 @@ async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response>
     if (method === "POST") {
       if (!earlyBody) return errorResponse(400, "invalid body");
       const label = str(earlyBody.label) || "unnamed";
-      const created = await adminStub(env).createKey(label);
-      return json({ id: created.id, key: created.key }, 201);
+      const ttl = keyTtl(earlyBody.ttl);
+      if (ttl === null) return errorResponse(400, "invalid ttl");
+      const created = await adminStub(env).createKey(label, ttl);
+      return json({ id: created.id, key: created.key, expires: created.expires }, 201);
     }
     return errorResponse(405, "method not allowed");
   }

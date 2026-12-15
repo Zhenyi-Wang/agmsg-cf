@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.3.0
+本技能版本 / skill version: 0.3.1
 
 ## Version check (blocking, once per session)
 
@@ -105,7 +105,7 @@ uv run --quiet <path> wait    --room <room> --me <me> --timeout 600
 uv run --quiet <path> leave   --room <room> --me <me>
 
 # authorized keys (master only)
-uv run --quiet <path> key create --label <name>
+uv run --quiet <path> key create --label <name> [--ttl 1d]
 uv run --quiet <path> key list
 uv run --quiet <path> key revoke --id <id> | --all
 ```
@@ -174,6 +174,8 @@ purpose.
 
 ## Cautions
 
+- Issued `ak_` keys expire after their TTL (default 1 day; `--ttl 30m|12h|7d|never`).
+  An expired key behaves like a revoked one; revoke early with `key revoke`.
 - Without a token the CLI asks you to `join` first; if it is lost, ask the room
   owner to `rotate`.
 - `send --to` accepts a comma-separated list or `all`.

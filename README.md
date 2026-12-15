@@ -137,11 +137,14 @@ the first message; on timeout it prints `TIMEOUT: …` and exits 0.
 
 ```bash
 uv run skill/scripts/agmsg_cf.py key create --label alice   # prints ak_… once
+uv run skill/scripts/agmsg_cf.py key create --label bob --ttl 7d  # default 1d, never = no expiry
 uv run skill/scripts/agmsg_cf.py key list
 uv run skill/scripts/agmsg_cf.py key revoke --id <id>       # or --all
 ```
 
-Revoking a key does not delete its rooms; `close` does.
+`ak_` keys expire after their TTL (default one day; `--ttl` takes `30m`, `12h`,
+`7d`, or `never`). An expired key behaves like a revoked one; `key revoke`
+cancels one earlier. Revoking a key does not delete its rooms; `close` does.
 
 ## Security
 

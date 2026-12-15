@@ -91,6 +91,11 @@ Rules:
   from an unauthenticated socket.
 - Replay must satisfy `id > cursor AND id <= maxId AND sender != me`.
 - Re-run `npx wrangler types` after changing bindings in `wrangler.jsonc`.
+- Cloudflare defers Durable Object code updates by default (since 2026-10-30):
+  after `wrangler deploy`, an active object can keep running the previous code
+  for up to 5 minutes. Verify new DO logic on a fresh room or wait it out —
+  `/version` and the router switch immediately, an existing Admin/Room instance
+  does not.
 - Two versions, on purpose. `package.json` = app version, bumped on any
   deployable change. `skill/VERSION.txt` = skill contract version, bumped only
   when SKILL.md / the CLI / API behaviour changes; the version line in

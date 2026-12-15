@@ -87,6 +87,15 @@ AKID=$(printf '%s' "$AKJSON" | python3 -c 'import json,sys;print(json.load(sys.s
 curl -s -X DELETE "$BASE/api/admin/keys/$AKID" -H "Authorization: Bearer $MASTER" >/dev/null
 [ "$(code -X POST "$BASE/api/rooms" -H "Authorization: Bearer $AK" -H 'content-type: application/json' -d '{"name":"akroom2"}')" = "401" ] || fail "revoked key still works"
 
+echo "== key expiry =="
+EXPJSON=$(curl -s -X POST "$BASE/api/admin/keys" -H "Authorization: Bearer $MASTER" \
+  -H 'content-type: application/json' -d '{"label":"ttl","ttl":1}')
+EK=$(printf '%s' "$EXPJSON" | python3 -c 'import json,sys;print(json.load(sys.stdin)["key"])')
+printf '%s' "$EXPJSON" | grep -q '"expires":[1-9]' || fail "key create missing expires"
+sleep 2
+[ "$(code -X POST "$BASE/api/rooms" -H "Authorization: Bearer $EK" -H 'content-type: application/json' -d '{"name":"expiredroom"}')" = "401" ] || fail "expired key still works"
+[ "$(code -X POST "$BASE/api/admin/keys" -H "Authorization: Bearer $MASTER" -H 'content-type: application/json' -d '{"label":"bad","ttl":-5}')" = "400" ] || fail "negative ttl accepted"
+
 echo "== message cap =="
 CAPTOKEN=$(curl -s -X POST "$BASE/api/rooms" -H "Authorization: Bearer $MASTER" \
   -H 'content-type: application/json' -d '{"name":"captest"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
