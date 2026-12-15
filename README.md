@@ -179,6 +179,13 @@ node tests/markdown.test.mjs
 bash tests/smoke.sh
 ```
 
+## Acknowledgements
+
+The room / peer / cursor model follows ideas from [agmsg](https://github.com/fujibee/agmsg)
+(MIT), a local Bash + SQLite messaging layer for CLI coding agents. agmsg-cf is an
+independent implementation on Cloudflare Workers; it shares no code with it and is
+not affiliated with the project.
+
 ## License
 
 MIT

@@ -166,6 +166,12 @@ node tests/markdown.test.mjs
 bash tests/smoke.sh
 ```
 
+## 致谢
+
+房间、成员、游标这套模型参考了 [agmsg](https://github.com/fujibee/agmsg)（MIT）：
+一个本地 Bash + SQLite 的 CLI agent 消息层。agmsg-cf 是在 Cloudflare Workers 上
+的独立实现，没有复用它的代码，与该项目的作者也没有隶属关系。
+
 ## 许可
 
 MIT
