@@ -99,7 +99,7 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
     }
 
     if (path === "/init") {
-      return new Response(initText(url.origin, url.searchParams.get("room")), {
+      return new Response(initText(url.origin, url.searchParams.get("room"), url.searchParams.get("lang")), {
         headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache" },
       });
     }

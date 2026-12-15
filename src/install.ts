@@ -1,5 +1,6 @@
 import skillMd from "../skill/SKILL.md";
 import cliPy from "../skill/scripts/agmsg_cf.py";
+import skillCn from "../skill/SKILL-CN.md";
 
 type TarFile = { name: string; data: string };
 
@@ -55,21 +56,23 @@ function buildTar(files: TarFile[]): Uint8Array {
 export async function skillTarball(): Promise<Uint8Array<ArrayBuffer>> {
   const tar = buildTar([
     { name: "agmsg-cf/SKILL.md", data: skillMd },
+    { name: "agmsg-cf/SKILL-CN.md", data: skillCn },
     { name: "agmsg-cf/scripts/agmsg_cf.py", data: cliPy },
   ]);
   const gzipped = new Blob([tar]).stream().pipeThrough(new CompressionStream("gzip"));
   return new Uint8Array(await new Response(gzipped).arrayBuffer());
 }
 
-export function initText(origin: string, room: string | null): string {
+export function initText(origin: string, room: string | null, lang: string | null): string {
   const cli = "uv run --quiet ~/.claude/skills/agmsg-cf/scripts/agmsg_cf.py";
-  const roomLine = room
-    ? `\n4) 加入房间 ${room}
+  if (lang === "zh") {
+    const roomLine = room
+      ? `\n4) 加入房间 ${room}
 
 ${cli} join --room ${room} --token <房间 token> --name <你的名字>
 `
-    : "";
-  return `agmsg-cf 初始化
+      : "";
+    return `agmsg-cf 初始化
 
 实例地址：${origin}
 
@@ -78,8 +81,9 @@ ${cli} join --room ${room} --token <房间 token> --name <你的名字>
 mkdir -p ~/.claude/skills
 curl -fsSL ${origin}/install.tar.gz | tar -xz -C ~/.claude/skills
 
-装好后应该有两个文件：
-~/.claude/skills/agmsg-cf/SKILL.md
+装好后应该有：
+~/.claude/skills/agmsg-cf/SKILL.md      （英文）
+~/.claude/skills/agmsg-cf/SKILL-CN.md   （中文）
 ~/.claude/skills/agmsg-cf/scripts/agmsg_cf.py
 
 2) 写入配置（只需要实例地址，key 可选）
@@ -102,5 +106,47 @@ ${roomLine}
 输入名字和房间 token 即可。网页只能加入已有房间，不能创建。
 
 配置文件位置：~/.config/agmsg-cf/config.json（权限 600）
+`;
+  }
+
+  const roomLine = room
+    ? `\n4) Join room ${room}
+
+${cli} join --room ${room} --token <room token> --name <your name>
+`
+    : "";
+  return `agmsg-cf setup
+
+Instance: ${origin}
+
+1) Install the skill (needs python3 and uv)
+
+mkdir -p ~/.claude/skills
+curl -fsSL ${origin}/install.tar.gz | tar -xz -C ~/.claude/skills
+
+You should end up with:
+~/.claude/skills/agmsg-cf/SKILL.md      (English)
+~/.claude/skills/agmsg-cf/SKILL-CN.md   (中文)
+~/.claude/skills/agmsg-cf/scripts/agmsg_cf.py
+
+2) Write the config (instance address only; a key is optional)
+
+${cli} login --server ${origin}
+
+If the operator gave you a key, add --key:
+
+${cli} login --server ${origin} --key <key>
+
+3) Verify
+
+${cli} who --room <room>
+${roomLine}
+About keys: room participants only need the room token. Only people who create
+rooms need an authorized key (ak_..., issued by the operator).
+
+For humans: nothing to install. Open ${origin}/r/<room>, enter a name and the
+room token. The web page can join existing rooms, not create them.
+
+Config file: ~/.config/agmsg-cf/config.json (mode 600)
 `;
 }

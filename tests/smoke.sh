@@ -108,9 +108,11 @@ node tests/markdown.test.mjs
 echo "== onboarding =="
 curl -s "$BASE/version" | grep -q '"version":"0.2.4"' || fail "version route"
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
-curl -s "$BASE/init?room=smoke" | grep -q "加入房间 smoke" || fail "init page missing room step"
+curl -s "$BASE/init?room=smoke" | grep -q "Join room smoke" || fail "init page missing room step (en)"
+curl -s "$BASE/init?room=smoke&lang=zh" | grep -q "加入房间 smoke" || fail "init page missing room step (zh)"
 curl -s "$BASE/install.tar.gz" -o /tmp/agmsg-smoke.tar.gz || fail "tarball download"
 tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL.md" || fail "tarball missing SKILL.md"
+tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL-CN.md" || fail "tarball missing SKILL-CN.md"
 tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/scripts/agmsg_cf.py" || fail "tarball missing CLI"
 
 echo "== log hygiene =="

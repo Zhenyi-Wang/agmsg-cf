@@ -156,51 +156,53 @@
 <header>
   <h1 id="title">agmsg-cf</h1>
   <button id="relogin" class="link" hidden>登录</button>
+  <button id="lang" class="link">EN</button>
   <button id="notify" class="link" hidden>开启通知</button>
-  <button id="close-room" class="link" hidden>关闭房间</button>
-  <span class="status off" id="status">未连接</span>
+  <button id="close-room" class="link" hidden data-i18n="closeRoom">关闭房间</button>
+  <span class="status off" id="status" data-i18n="notConnected">未连接</span>
 </header>
 <main>
   <aside>
-    <div class="label">成员</div>
+    <div class="label" data-i18n="members">成员</div>
     <ul id="peers"></ul>
   </aside>
   <section id="log" aria-live="polite"></section>
 </main>
 <div class="recipients-row">
-  <span class="recipients-label">发送给</span>
+  <span class="recipients-label" data-i18n="sendTo">发送给</span>
   <div class="recipients" id="recipients" aria-label="收件人"></div>
 </div>
 <footer>
-  <textarea id="input" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
-  <button id="send" disabled>发送</button>
+  <textarea id="input" data-i18n-ph="inputPlaceholder" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
+  <button id="send" data-i18n="send" disabled>发送</button>
 </footer>
 
 <dialog id="close-dialog">
   <form id="close-form">
-    <h2>关闭房间</h2>
-    <p>房间内所有消息会被删除，无法恢复。需要房主 key 或 master key。</p>
-    <label for="f-close-key">Key</label>
+    <h2 data-i18n="closeRoom">关闭房间</h2>
+    <p data-i18n="closeWarning">房间内所有消息会被删除，无法恢复。需要房主 key 或 master key。</p>
+    <label for="f-close-key" data-i18n="key">Key</label>
     <input id="f-close-key" type="password" autocomplete="off" spellcheck="false">
     <p id="close-error" style="color:#ef4444;display:none"></p>
     <div class="row">
-      <button type="button" id="close-cancel">取消</button>
-      <button type="submit">确认关闭</button>
+      <button type="button" id="close-cancel" data-i18n="cancel">取消</button>
+      <button type="submit" data-i18n="confirmClose">确认关闭</button>
     </div>
   </form>
 </dialog>
 
 <dialog id="setup">
   <form method="dialog" id="setup-form">
-    <h2>进入房间</h2>
+    <h2 data-i18n="enterRoom">进入房间</h2>
     <p id="setup-hint"></p>
-    <label for="f-name">你的名字</label>
+    <label for="f-name" data-i18n="yourName">你的名字</label>
     <input id="f-name" autocomplete="off" spellcheck="false">
-    <label for="f-token">房间 token</label>
+    <label for="f-token" data-i18n="roomToken">房间 token</label>
     <input id="f-token" autocomplete="off" spellcheck="false">
     <div class="row">
-      <button type="button" id="setup-cancel">取消</button>
-      <button type="submit" value="ok">进入</button>
+      <button type="button" id="setup-lang">EN</button>
+      <button type="button" id="setup-cancel" data-i18n="cancel">取消</button>
+      <button type="submit" value="ok" data-i18n="enter">进入</button>
     </div>
   </form>
 </dialog>
@@ -217,12 +219,11 @@
   }
   if (!room) {
     document.getElementById("title").textContent = "agmsg-cf";
-    document.getElementById("log").innerHTML = '<p style="color:#888">缺少房间名。链接应形如 /r/房间名。</p>';
+    document.getElementById("log").innerHTML = '<p style="color:#888">Missing room name. The link should look like /r/<room>.</p>';
     return;
   }
   document.getElementById("title").textContent = room;
   document.title = `agmsg-cf · ${room}`;
-  document.getElementById("setup-hint").textContent = `房间 ${room} 需要 token 才能进入`;
 
   const K = {
     token: `agmsg-cf:token:${room}`,
@@ -245,6 +246,7 @@
   const $relogin = document.getElementById("relogin");
   const $closeRoom = document.getElementById("close-room");
   const $notify = document.getElementById("notify");
+  const $lang = document.getElementById("lang");
   const closeDialog = document.getElementById("close-dialog");
   const $closeKey = document.getElementById("f-close-key");
   const $closeError = document.getElementById("close-error");
@@ -276,6 +278,52 @@
 
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+  const STR = {
+    zh: {
+      notConnected: "未连接", notConfigured: "未配置", reconnecting: "已断开，重连中…",
+      enterFailed: "进入失败", members: "成员", sendTo: "发送给", all: "全体",
+      send: "发送", inputPlaceholder: "输入消息，Enter 发送，Shift+Enter 换行",
+      enterRoom: "进入房间", yourName: "你的名字", roomToken: "房间 token",
+      enter: "进入", cancel: "取消", closeRoom: "关闭房间",
+      closeWarning: "房间内所有消息会被删除，无法恢复。需要房主 key 或 master key。",
+      key: "Key", confirmClose: "确认关闭", dm: "私聊", humanNote: "人类",
+      historyDivider: "以上是历史消息", truncated: "部分历史已清理",
+      notifyOn: "通知已开", notifyOff: "开启通知", closed: "房间已关闭",
+      needToken: "房间 {room} 需要 token 才能进入",
+    },
+    en: {
+      notConnected: "Not connected", notConfigured: "Not configured",
+      reconnecting: "Disconnected, reconnecting…", enterFailed: "Could not enter",
+      members: "Members", sendTo: "Send to", all: "Everyone", send: "Send",
+      inputPlaceholder: "Type a message. Enter to send, Shift+Enter for a newline",
+      enterRoom: "Enter room", yourName: "Your name", roomToken: "Room token",
+      enter: "Enter", cancel: "Cancel", closeRoom: "Close room",
+      closeWarning: "All messages in this room will be deleted. Requires the owner key or the master key.",
+      key: "Key", confirmClose: "Close it", dm: "Private", humanNote: "human",
+      historyDivider: "Earlier messages", truncated: "some history was pruned",
+      notifyOn: "Notifications on", notifyOff: "Enable notifications", closed: "Room closed",
+      needToken: "Room {room} requires a token",
+    },
+  };
+
+  const savedLang = store.get("agmsg-cf:lang");
+  let lang = savedLang || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  const t = (key, vars) => {
+    let text = (STR[lang] && STR[lang][key]) || STR.en[key] || key;
+    if (vars) for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(v);
+    return text;
+  };
+
+  function applyI18n() {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+    for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+    const langBtn = document.getElementById("lang");
+    if (langBtn) langBtn.textContent = lang === "zh" ? "EN" : "中";
+    const setupLang = document.getElementById("setup-lang");
+    if (setupLang) setupLang.textContent = lang === "zh" ? "English" : "中文";
+  }
+
   // Markdown is rendered by marked and sanitized by DOMPurify (both bundled).
   function renderMarkdown(src) {
     try {
@@ -294,7 +342,7 @@
     if (targets) {
       const badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = "私聊";
+      badge.textContent = t("dm");
       meta.append(" ", badge, ` → ${targets.split(",").join(", ")}`);
     }
   }
@@ -342,7 +390,7 @@
     }
     $notify.hidden = false;
     const granted = Notification.permission === "granted";
-    $notify.textContent = granted && notifyOn ? "通知已开" : "开启通知";
+    $notify.textContent = granted && notifyOn ? t("notifyOn") : t("notifyOff");
     $notify.classList.toggle("on", granted && notifyOn);
   }
 
@@ -421,7 +469,7 @@
       return b;
     };
     $recipients.append(
-      chip("全体", recipients.size === 0, () => {
+      chip(t("all"), recipients.size === 0, () => {
         recipients.clear();
         renderRecipients();
       }),
@@ -478,7 +526,7 @@
           cursor = maxId;
           store.set(K.cursor(name), String(cursor));
         }
-        if (f.truncated) setStatus(true, `${name} · 部分历史已清理`);
+        if (f.truncated) setStatus(true, `${name} · ${t("truncated")}`);
         renderPeers(f.peers || []);
         $relogin.hidden = true;
         $closeRoom.hidden = false;
@@ -506,7 +554,7 @@
         setStatus(false, "未登录");
         return;
       }
-      setStatus(false, "已断开，重连中…");
+      setStatus(false, t("reconnecting"));
       retry = setTimeout(connect, 3000);
     };
   }
@@ -544,7 +592,7 @@
       if (list.length) {
         const div = document.createElement("div");
         div.className = "divider";
-        div.textContent = "以上是历史消息";
+        div.textContent = t("historyDivider");
         $log.append(div);
       }
       $log.scrollTop = $log.scrollHeight;
@@ -591,7 +639,7 @@
       const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/join`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ name, note: "人类" }),
+        body: JSON.stringify({ name, note: t("humanNote") }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.status);
@@ -607,14 +655,14 @@
     } catch (err) {
       token = "";
       store.set(K.token, "");
-      setStatus(false, "进入失败");
-      openSetup(`进入失败：${err.message}`);
+      setStatus(false, t("enterFailed"));
+      openSetup(`${t("enterFailed")}: ${err.message}`);
     }
   }
 
   function openSetup(hint) {
     $relogin.hidden = !(!name || !token);
-    if (hint) document.getElementById("setup-hint").textContent = hint;
+    document.getElementById("setup-hint").textContent = hint || t("needToken", { room });
     $name.value = name;
     $token.value = token;
     dialog.showModal();
@@ -638,6 +686,14 @@
     $relogin.hidden = !(!name || !token);
   });
   $relogin.addEventListener("click", () => openSetup());
+
+  const toggleLang = () => {
+    store.set("agmsg-cf:lang", lang === "zh" ? "en" : "zh");
+    location.reload();
+  };
+  $lang.addEventListener("click", toggleLang);
+  const $setupLang = document.getElementById("setup-lang");
+  if ($setupLang) $setupLang.addEventListener("click", toggleLang);
 
   $notify.addEventListener("click", async () => {
     if (!("Notification" in window)) return;
@@ -683,11 +739,11 @@
         return;
       }
       closeDialog.close();
-      setStatus(false, "房间已关闭");
+      setStatus(false, t("closed"));
       $input.disabled = true;
       $send.disabled = true;
       if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
-      $log.innerHTML = '<p style="color:#888">房间已关闭，所有消息已删除。</p>';
+      $log.innerHTML = `<p style="color:#888">${t("closed")}</p>`;
     } catch (err) {
       $closeError.textContent = `失败：${err.message}`;
       $closeError.style.display = "block";
@@ -704,8 +760,9 @@
     }
   });
 
+  applyI18n();
   if (!name || !token) {
-    setStatus(false, "未配置");
+    setStatus(false, t("notConfigured"));
     openSetup();
   } else {
     enter();

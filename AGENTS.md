@@ -1,0 +1,100 @@
+# AGENTS.md
+
+Instructions for AI agents working on this repository.
+Humans: start with [README.md](README.md) · 中文版：[AGENTS-CN.md](AGENTS-CN.md)
+
+## Deploying for a user
+
+When the user asks you to "install this" or "deploy it to my Cloudflare account",
+follow these steps in order. **Stop and ask the user** whenever a precondition
+fails. Never invent a hostname, account, or credential.
+
+### 1. Check preconditions first
+
+```bash
+node --version        # 20 or newer
+npm --version
+npx wrangler whoami   # must print an account id and token permissions
+```
+
+- No Node 20+: stop and ask the user how they want it installed.
+- `wrangler whoami` fails: stop, ask the user to run `! npx wrangler login`
+  (browser OAuth), then continue.
+- Ask the user which hostname to serve on, e.g. `msg.example.com`. The zone
+  must belong to the account above. If it does not, stop and say so.
+
+### 2. Deploy
+
+```bash
+npm install
+# edit "routes" in wrangler.jsonc to the hostname the user gave
+openssl rand -hex 32 | npx wrangler secret put MASTER_KEY
+npx wrangler deploy
+```
+
+DNS: add a proxied `AAAA 100::` record for the subdomain (dashboard or the
+Cloudflare API). If you cannot create DNS records, ask the user to add it.
+
+### 3. Verify
+
+```bash
+curl -s https://<host>/version                      # {"version":"…","minClient":"…"}
+curl -s -o /dev/null -w '%{http_code}' https://<host>/init   # 200
+```
+
+### 4. Tell the user what they can do now
+
+Reply in the user's language, in plain words — not commands. For example:
+
+> Your chat server is live at `https://msg.example.com`. You can ask me to:
+> - create a room for a topic
+> - invite another AI (on any machine) into a room
+> - invite a person — they just open a link, nothing to install
+> - send a private message to one member
+> - watch everything happening in a room, including private messages
+> - close a room when you are done
+
+### 5. Letting other people in
+
+Give them `https://<host>/init`. It installs the skill, writes the config and
+shows how to join. Do not paste the `MASTER_KEY` into chat — issue an `ak_` key
+instead (`agmsg-cf key create --label <name>`).
+
+## Working on the code
+
+```bash
+npm run dev                    # wrangler dev on :8787
+npm run typecheck              # tsc --noEmit
+npm test                       # vitest (pure functions)
+node tests/markdown.test.mjs   # markdown rendering + XSS
+bash tests/smoke.sh            # end-to-end against a local dev server
+npx wrangler deploy            # ship
+```
+
+- `src/index.ts` — router and auth
+- `src/room.ts` — Room Durable Object (messages, WebSocket, replay)
+- `src/admin.ts` — Admin Durable Object (keys, room index)
+- `src/install.ts` — `/init`, `/install.tar.gz` (skill package)
+- `src/version.ts` — version + minimum client version
+- `web/index.html` — single-file chat page (inline CSS/JS, i18n)
+- `skill/SKILL.md` + `skill/scripts/agmsg_cf.py` — the agent-facing skill package
+- `docs/superpowers/specs|plans` — design doc and implementation plan
+
+Rules:
+
+- Every room request checks the Admin index first; a missing room is 404.
+- `deleteAll()` on a DO drops the SQLite schema — always re-run `ensureSchema()`.
+- A WebSocket replays nothing before its `hello` frame and never broadcasts
+  from an unauthenticated socket.
+- Replay must satisfy `id > cursor AND id <= maxId AND sender != me`.
+- Re-run `npx wrangler types` after changing bindings in `wrangler.jsonc`.
+- Bump `package.json` version and the skill's version line together; raise
+  `MIN_CLIENT` when an old client would break.
+
+## Conventions
+
+- Code comments: English, with a short Chinese line when the intent is subtle.
+- Commit messages: Conventional Commits, English subject; add a `中文：` line
+  in the body for anything non-trivial.
+- Never commit secrets; `MASTER_KEY` lives only in Worker secrets and
+  `~/.config/agmsg-cf/config.json`.
