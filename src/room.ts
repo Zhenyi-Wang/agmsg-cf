@@ -1,0 +1,322 @@
+import { DurableObject } from "cloudflare:workers";
+import {
+  MAX_HISTORY_LIMIT,
+  MAX_MESSAGES_PER_ROOM,
+  isValidPeerName,
+  newToken,
+  sha256Hex,
+} from "./auth";
+import type { AppEnv, Msg, PeerView } from "./types";
+
+interface Attachment {
+  name: string;
+  ready: boolean;
+}
+
+export class Room extends DurableObject<AppEnv> {
+  private helloTimers = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+
+  constructor(ctx: DurableObjectState, env: AppEnv) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ensureSchema();
+    });
+  }
+
+  private ensureSchema(): void {
+    this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS peers (
+          name      TEXT PRIMARY KEY,
+          note      TEXT NOT NULL DEFAULT '',
+          last_seen INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          id     INTEGER PRIMARY KEY AUTOINCREMENT,
+          sender TEXT NOT NULL,
+          target TEXT NOT NULL,
+          text   TEXT NOT NULL,
+          ts     INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS meta (
+          k TEXT PRIMARY KEY,
+          v TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS messages_target ON messages (target, id);
+    `);
+  }
+
+  async reset(tokenHash: string): Promise<void> {
+    await this.ctx.storage.deleteAll();
+    this.ensureSchema();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO meta (k, v) VALUES ('token_hash', ?), ('created', ?)",
+      tokenHash,
+      String(Date.now()),
+    );
+  }
+
+  async verify(token: string): Promise<boolean> {
+    if (!token) return false;
+    try {
+      const row = this.ctx.storage.sql
+        .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'token_hash'")
+        .toArray()[0];
+      if (!row) return false;
+      return row.v === (await sha256Hex(token));
+    } catch {
+      return false; // destroyed room: schema gone
+    }
+  }
+
+  async join(name: string, note: string): Promise<{ maxId: number; peers: PeerView[] }> {
+    if (!isValidPeerName(name)) throw new Error("invalid peer name");
+    this.ctx.storage.sql.exec(
+      `INSERT INTO peers (name, note, last_seen) VALUES (?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET note = excluded.note, last_seen = excluded.last_seen`,
+      name,
+      note.slice(0, 200),
+      Date.now(),
+    );
+    const maxId = this.maxId();
+    return { maxId, peers: this.peerViews() };
+  }
+
+  async send(from: string, targets: string[], text: string): Promise<Msg[]> {
+    const ts = Date.now();
+    const unique = targets.includes("all") ? ["all"] : [...new Set(targets)];
+    const wasKnown =
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM peers WHERE name = ?", from)
+        .toArray().length > 0;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO peers (name, last_seen) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen",
+      from,
+      ts,
+    );
+    if (!wasKnown) this.broadcastPresence();
+    const out: Msg[] = [];
+    for (const target of unique) {
+      const row = this.ctx.storage.sql
+        .exec<{ id: number }>(
+          "INSERT INTO messages (sender, target, text, ts) VALUES (?, ?, ?, ?) RETURNING id",
+          from,
+          target,
+          text,
+          ts,
+        )
+        .toArray()[0];
+      if (!row) continue;
+      out.push({ id: row.id, from, to: target, text, ts });
+    }
+    this.prune();
+    for (const msg of out) {
+      if (msg.to === "all") this.broadcast({ type: "message", ...msg }, from);
+      else this.sendToPeer(msg.to, { type: "message", ...msg });
+    }
+    return out;
+  }
+
+  async history(after: number, limit: number, me: string): Promise<Msg[]> {
+    const n = Math.min(Math.max(1, Math.floor(limit)), MAX_HISTORY_LIMIT);
+    return this.ctx.storage.sql
+      .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
+        `SELECT id, sender, target, text, ts FROM messages
+         WHERE id > ? AND (target = ? OR target = 'all')
+         ORDER BY id LIMIT ?`,
+        after,
+        me,
+        n,
+      )
+      .toArray()
+      .map((r) => ({ id: r.id, from: r.sender, to: r.target, text: r.text, ts: r.ts }));
+  }
+
+  async peers(): Promise<PeerView[]> {
+    return this.peerViews();
+  }
+
+  async leave(name: string): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM peers WHERE name = ?", name);
+    this.broadcastPresence();
+  }
+
+  async rotateToken(): Promise<string> {
+    const token = newToken();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO meta (k, v) VALUES ('token_hash', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+      await sha256Hex(token),
+    );
+    return token;
+  }
+
+  async destroy(): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(1001, "room closed");
+      } catch {
+        /* already closed */
+      }
+    }
+    await this.ctx.storage.deleteAll();
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("expected websocket", { status: 426 });
+    }
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    this.helloTimers.set(
+      server,
+      setTimeout(() => {
+        this.helloTimers.delete(server);
+        if (!server.deserializeAttachment()) {
+          try {
+            server.close(1008, "hello timeout");
+          } catch {
+            /* already closed */
+          }
+        }
+      }, 10_000),
+    );
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string") return;
+    let frame: unknown;
+    try {
+      frame = JSON.parse(message);
+    } catch {
+      return;
+    }
+    const f = frame as Record<string, unknown>;
+    if (f.type !== "hello") return;
+
+    const token = typeof f.token === "string" ? f.token : "";
+    const name = typeof f.name === "string" ? f.name : "";
+    if (!isValidPeerName(name) || !(await this.verify(token))) {
+      ws.send(JSON.stringify({ type: "error", error: "bad token or name" }));
+      ws.close(1008, "unauthorized");
+      return;
+    }
+
+    const cursor = typeof f.cursor === "number" && Number.isFinite(f.cursor) ? f.cursor : 0;
+    const timer = this.helloTimers.get(ws);
+    if (timer) {
+      clearTimeout(timer);
+      this.helloTimers.delete(ws);
+    }
+    ws.serializeAttachment({ name, ready: false } satisfies Attachment);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO peers (name, last_seen) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen",
+      name,
+      Date.now(),
+    );
+
+    ws.send(
+      JSON.stringify({ type: "ready", room: this.ctx.id.name ?? "", maxId: this.maxId(), peers: this.peerViews() }),
+    );
+
+    const backlog = this.ctx.storage.sql
+      .exec<{ id: number; sender: string; target: string; text: string; ts: number }>(
+        `SELECT id, sender, target, text, ts FROM messages
+         WHERE id > ? AND id <= ? AND sender != ? AND (target = ? OR target = 'all')
+         ORDER BY id LIMIT ?`,
+        cursor,
+        this.maxId(),
+        name,
+        name,
+        MAX_HISTORY_LIMIT,
+      )
+      .toArray();
+    for (const m of backlog) {
+      ws.send(JSON.stringify({ type: "message", id: m.id, from: m.sender, to: m.target, text: m.text, ts: m.ts }));
+    }
+    ws.serializeAttachment({ name, ready: true } satisfies Attachment);
+    this.broadcastPresence();
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    const timer = this.helloTimers.get(ws);
+    if (timer) {
+      clearTimeout(timer);
+      this.helloTimers.delete(ws);
+    }
+    this.broadcastPresence();
+  }
+
+  private maxId(): number {
+    const row = this.ctx.storage.sql
+      .exec<{ id: number | null }>("SELECT MAX(id) AS id FROM messages")
+      .toArray()[0];
+    return row?.id ?? 0;
+  }
+
+  private onlineNames(): Set<string> {
+    const names = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (att?.name) names.add(att.name);
+    }
+    return names;
+  }
+
+  private peerViews(): PeerView[] {
+    const online = this.onlineNames();
+    try {
+      return this.ctx.storage.sql
+        .exec<{ name: string; note: string }>("SELECT name, note FROM peers ORDER BY name")
+        .toArray()
+        .map((p) => ({ name: p.name, note: p.note, online: online.has(p.name) }));
+    } catch {
+      return []; // room destroyed: tables are gone, sockets are closing
+    }
+  }
+
+  private broadcastPresence(): void {
+    this.broadcast({ type: "presence", peers: this.peerViews() });
+  }
+
+  private broadcast(event: unknown, excludeName?: string): void {
+    const data = JSON.stringify(event);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att?.name || !att.ready) continue;
+      if (excludeName && att.name === excludeName) continue;
+      try {
+        ws.send(data);
+      } catch {
+        /* closed mid-send */
+      }
+    }
+  }
+
+  private sendToPeer(name: string, event: unknown): void {
+    const data = JSON.stringify(event);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (att?.name !== name || !att.ready) continue;
+      try {
+        ws.send(data);
+      } catch {
+        /* closed mid-send */
+      }
+    }
+  }
+
+  private prune(): void {
+    const row = this.ctx.storage.sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM messages")
+      .toArray()[0];
+    const count = row?.n ?? 0;
+    if (count <= MAX_MESSAGES_PER_ROOM) return;
+    const excess = count - MAX_MESSAGES_PER_ROOM;
+    this.ctx.storage.sql.exec(
+      "DELETE FROM messages WHERE id IN (SELECT id FROM messages ORDER BY id LIMIT ?)",
+      excess,
+    );
+  }
+}

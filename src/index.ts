@@ -1,0 +1,239 @@
+import page from "../web/index.html";
+import { Admin } from "./admin";
+import { Room } from "./room";
+import {
+  MAX_MESSAGE_BYTES,
+  errorResponse,
+  isValidPeerName,
+  isValidRoomName,
+  json,
+  tokenFromRequest,
+} from "./auth";
+import type { AppEnv } from "./types";
+
+export { Admin, Room };
+
+type Auth = { kind: "master" } | { kind: "key"; id: string };
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ae = new TextEncoder().encode(a);
+  const be = new TextEncoder().encode(b);
+  if (ae.length !== be.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ae.length; i++) diff |= (ae[i] ?? 0) ^ (be[i] ?? 0);
+  return diff === 0;
+}
+
+function decodePath(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
+function adminStub(env: AppEnv) {
+  return env.ADMIN.get(env.ADMIN.idFromName("admin"));
+}
+
+function roomStub(env: AppEnv, name: string) {
+  return env.ROOM.get(env.ROOM.idFromName(name));
+}
+
+async function authenticate(req: Request, env: AppEnv, body?: Record<string, unknown>): Promise<Auth | null> {
+  const token = tokenFromRequest(req, body);
+  if (!token) return null;
+  if (env.MASTER_KEY && timingSafeEqual(token, env.MASTER_KEY)) return { kind: "master" };
+  const key = await adminStub(env).verifyKey(token);
+  return key ? { kind: "key", id: key.id } : null;
+}
+
+async function readBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed = await req.json();
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function html(): Response {
+  return new Response(page, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+export default {
+  async fetch(req: Request, env: AppEnv): Promise<Response> {
+    try {
+      return await route(req, env);
+    } catch (err) {
+      console.error("unhandled", err);
+      return errorResponse(500, "internal error");
+    }
+  },
+};
+
+async function route(req: Request, env: AppEnv): Promise<Response> {
+    const url = new URL(req.url);
+    const path = url.pathname;
+
+    if (path === "/" || path.startsWith("/r/")) return html();
+
+    if (path.startsWith("/ws/")) {
+      const room = decodePath(path.slice(4));
+      if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");
+      if ((await adminStub(env).roomOwner(room)) === null) return errorResponse(404, "room not found");
+      return roomStub(env, room).fetch(req);
+    }
+
+    if (!path.startsWith("/api/")) return errorResponse(404, "not found");
+    return handleApi(req, env, url);
+}
+
+async function handleApi(req: Request, env: AppEnv, url: URL): Promise<Response> {
+  const path = url.pathname.slice(4); // drop "/api"
+  const method = req.method;
+
+  // ---- admin keys ----
+  if (path === "/admin/keys") {
+    const earlyBody = method === "POST" ? await readBody(req) : undefined;
+    const auth = await authenticate(req, env, earlyBody ?? undefined);
+    if (!auth || auth.kind !== "master") return errorResponse(401, "master key required");
+    if (method === "GET") return json({ keys: await adminStub(env).listKeys() });
+    if (method === "POST") {
+      if (!earlyBody) return errorResponse(400, "invalid body");
+      const label = str(earlyBody.label) || "unnamed";
+      const created = await adminStub(env).createKey(label);
+      return json({ id: created.id, key: created.key }, 201);
+    }
+    return errorResponse(405, "method not allowed");
+  }
+
+  const keyRevoke = path.match(/^\/admin\/keys\/([^/]+)$/);
+  if (keyRevoke && method === "DELETE") {
+    const auth = await authenticate(req, env);
+    if (!auth || auth.kind !== "master") return errorResponse(401, "master key required");
+    const keyId = decodePath(keyRevoke[1] ?? "");
+    if (!keyId) return errorResponse(400, "invalid key id");
+    const ok = await adminStub(env).revokeKey(keyId);
+    return ok ? json({ ok: true }) : errorResponse(404, "key not found");
+  }
+
+  // ---- rooms collection ----
+  if (path === "/rooms") {
+    const earlyBody = method === "POST" ? await readBody(req) : undefined;
+    if (method === "POST" && !earlyBody) return errorResponse(400, "invalid body");
+    const auth = await authenticate(req, env, earlyBody ?? undefined);
+    if (!auth) return errorResponse(401, "invalid key");
+    if (method === "GET") {
+      const rooms = await adminStub(env).listRooms(auth.kind === "master" ? null : auth.id);
+      return json({ rooms });
+    }
+    if (method === "POST") {
+      const body = earlyBody as Record<string, unknown>;
+      const name = str(body.name);
+      if (!isValidRoomName(name)) return errorResponse(400, "invalid room name");
+      const owner = auth.kind === "master" ? "master" : auth.id;
+      const result = await adminStub(env).createRoom(name, owner);
+      if (result === "exists") return errorResponse(409, "room already exists");
+      return json({ room: result.room, token: result.token }, 201);
+    }
+    return errorResponse(405, "method not allowed");
+  }
+
+  // ---- single room ----
+  const m = path.match(/^\/rooms\/([^/]+)(?:\/([a-z-]+))?$/);
+  if (!m) return errorResponse(404, "not found");
+  const room = decodePath(m[1] ?? "");
+  const action = m[2] ?? "";
+  if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");
+  const owner = await adminStub(env).roomOwner(room);
+  if (owner === null) return errorResponse(404, "room not found");
+
+  if (method === "DELETE" && action === "") {
+    const auth = await authenticate(req, env);
+    if (!auth) return errorResponse(401, "invalid key");
+    if (auth.kind !== "master" && auth.id !== owner) return errorResponse(403, "not room owner");
+    await roomStub(env, room).destroy();
+    await adminStub(env).removeRoom(room);
+    return json({ ok: true });
+  }
+
+  if (method === "POST" && action === "rotate-token") {
+    const auth = await authenticate(req, env);
+    if (!auth) return errorResponse(401, "invalid key");
+    if (auth.kind !== "master" && auth.id !== owner) return errorResponse(403, "not room owner");
+    const token = await roomStub(env, room).rotateToken();
+    return json({ room, token });
+  }
+
+  if (method === "GET" && action === "peers") {
+    const token = tokenFromRequest(req);
+    const stub = roomStub(env, room);
+    if (!(await stub.verify(token))) return errorResponse(401, "invalid room token");
+    return json({ peers: await stub.peers() });
+  }
+
+  if (method === "GET" && action === "history") {
+    const token = tokenFromRequest(req);
+    const stub = roomStub(env, room);
+    if (!(await stub.verify(token))) return errorResponse(401, "invalid room token");
+    const me = url.searchParams.get("me") ?? "";
+    if (!isValidPeerName(me)) return errorResponse(400, "invalid peer name");
+    const afterRaw = Number(url.searchParams.get("after") ?? "0");
+    const limitRaw = Number(url.searchParams.get("limit") ?? "100");
+    const after = Number.isFinite(afterRaw) ? afterRaw : 0;
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 100;
+    const messages = await stub.history(after, limit, me);
+    return json({ messages });
+  }
+
+  if (method === "POST" && action) {
+    const body = await readBody(req);
+    if (!body) return errorResponse(400, "invalid body");
+    const stub = roomStub(env, room);
+    if (!(await stub.verify(tokenFromRequest(req, body)))) {
+      return errorResponse(401, "invalid room token");
+    }
+
+    if (action === "join") {
+      const name = str(body.name);
+      if (!isValidPeerName(name)) return errorResponse(400, "invalid peer name");
+      return json(await stub.join(name, str(body.note)));
+    }
+
+    if (action === "leave") {
+      const name = str(body.name);
+      if (!isValidPeerName(name)) return errorResponse(400, "invalid peer name");
+      await stub.leave(name);
+      return json({ ok: true });
+    }
+
+    if (action === "send") {
+      const from = str(body.from);
+      const text = str(body.text);
+      if (!isValidPeerName(from)) return errorResponse(400, "invalid sender name");
+      if (!text) return errorResponse(400, "empty text");
+      if (new TextEncoder().encode(text).length > MAX_MESSAGE_BYTES) {
+        return errorResponse(413, "message too large");
+      }
+      const raw = Array.isArray(body.to) ? body.to : String(body.to ?? "").split(",");
+      const targets = [...new Set(raw.map((t) => str(t)).filter(Boolean))];
+      if (targets.length === 0) return errorResponse(400, "missing target");
+      for (const t of targets) {
+        if (t !== "all" && !isValidPeerName(t)) return errorResponse(400, `invalid target: ${t}`);
+      }
+      const messages = await stub.send(from, targets, text);
+      return json({ messages }, 201);
+    }
+
+    return errorResponse(404, "not found");
+  }
+
+  return errorResponse(405, "method not allowed");
+}
