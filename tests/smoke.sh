@@ -106,7 +106,7 @@ printf '%s' "$PAGE" | grep -q "renderMarkdown" || fail "page missing markdown re
 node tests/markdown.test.mjs
 
 echo "== onboarding =="
-curl -s "$BASE/version" | grep -q '"version":"0.2.1"' || fail "version route"
+curl -s "$BASE/version" | grep -q '"version":"0.2.2"' || fail "version route"
 curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
 curl -s "$BASE/init?room=smoke" | grep -q "加入房间 smoke" || fail "init page missing room step"
 curl -s "$BASE/install.tar.gz" -o /tmp/agmsg-smoke.tar.gz || fail "tarball download"
