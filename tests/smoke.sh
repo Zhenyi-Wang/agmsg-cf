@@ -10,7 +10,7 @@ BASE="http://127.0.0.1:$PORT"
 MASTER="${MASTER_KEY:-dev-master}"
 LOG="/tmp/agmsg-smoke-dev.log"
 export AGMSG_CF_CONFIG="$(mktemp)"
-CLI=(uv run --quiet client/agmsg_cf.py)
+CLI=(uv run --quiet skill/scripts/agmsg_cf.py)
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
@@ -96,12 +96,21 @@ curl -s -X DELETE "$BASE/api/rooms/captest" -H "Authorization: Bearer $MASTER" >
 
 echo "== websocket =="
 node tests/ws.test.mjs "$BASE" "$MASTER"
+node tests/ws-edge.test.mjs "$BASE" "$MASTER"
 
 echo "== page & markdown =="
 PAGE=$(curl -s "$BASE/r/smoke")
 printf '%s' "$PAGE" | grep -q "agmsg-cf" || fail "page missing title"
 printf '%s' "$PAGE" | grep -q "renderMarkdown" || fail "page missing markdown renderer"
 node tests/markdown.test.mjs
+
+echo "== onboarding =="
+curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing install step"
+curl -s "$BASE/init?room=smoke" | grep -q "加入房间 smoke" || fail "init page missing room step"
+curl -s "$BASE/skill" | grep -q "agmsg-cf" || fail "skill route empty"
+curl -s "$BASE/install.tar.gz" -o /tmp/agmsg-smoke.tar.gz || fail "tarball download"
+tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL.md" || fail "tarball missing SKILL.md"
+tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/scripts/agmsg_cf.py" || fail "tarball missing CLI"
 
 echo "== log hygiene =="
 if grep -q 'no such table' "$LOG"; then fail "uncaught SQL error in dev log"; fi
