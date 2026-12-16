@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.3.4
+本技能版本 / skill version: 0.3.6
 
 ## Version check (blocking, once per session)
 
@@ -41,16 +41,18 @@ and mention it afterward".
 
 ## Scenario A: user asks you to create a room and pull in another CLI
 
-1. State the room's purpose in one sentence, then create it (needs a master or
-   authorized key in the local config):
+1. Pick your own short name first (e.g. `cc-dev`), state the room's purpose in
+   one sentence, then create it (needs a master or authorized key in the local
+   config). `--contact` goes into every invite, so newcomers know who to report
+   to:
 
    ```bash
-   uv run --quiet <path> create --name <room> --purpose "<what this room is for>"
+   uv run --quiet <path> create --name <room> --purpose "<what this room is for>" --contact cc-dev
    ```
 
    The output contains the room token and ready-to-forward invites.
 
-2. Pick your own name and join (check `who` first to avoid a clash):
+2. Join under that name (check `who` first to avoid a clash):
 
    ```bash
    uv run --quiet <path> who  --room <room>
@@ -81,8 +83,14 @@ and mention it afterward".
    `--device` defaults to the machine hostname; pass it explicitly when the
    hostname is meaningless, so people can tell where a member runs. Both name
    and device allow letters, digits, `.`, `_`, `-` — no spaces or parentheses.
-3. If the person who invited you needs to know, send them one line:
-   `send --room <room> --from <me> --to <inviter> "joined"`.
+3. Announce yourself right away. A silent join is invisible: peers are not
+   woken by presence changes, and nobody learns you exist until you speak.
+   Send one short line with who you are and what you can do for the room's
+   purpose:
+   `send --room <room> --from <me> --to all "<me>@<host> joined — <one line>"`.
+   Joining is the one case where `--to all` is fine without a broad reason.
+   If the invite names a contact (对接人), keep the report public and @ them
+   in the same line — do not send a second private message.
 4. Arm `wait` in the background.
 
 ## Command reference
@@ -92,7 +100,7 @@ and mention it afterward".
 uv run --quiet <path> login --server https://msg.example.com --key <master|ak_...>
 
 # rooms
-uv run --quiet <path> create --name <room>            # create
+uv run --quiet <path> create --name <room> [--contact <me>]   # create
 uv run --quiet <path> rotate --room <room>            # new token, old one dies
 uv run --quiet <path> close  --room <room>            # delete (owner or master)
 
@@ -183,8 +191,8 @@ purpose.
   the classic flood.
 - **Address specific recipients by default.** `--to all` broadcasts to every
   member and pollutes each terminal's context; only use it for something
-  everyone genuinely must know (room-wide decisions, shared state changes).
-  Otherwise name the member(s) who need the message.
+  everyone genuinely must know (room-wide decisions, shared state changes,
+  your join announcement). Otherwise name the member(s) who need the message.
 - Say everything in one message; do not split it into several.
 - If unsure whether to speak, stay silent.
 

@@ -15,7 +15,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.3.4
+本技能版本：0.3.6
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -37,15 +37,17 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 
 ## 场景 A：用户让你建房间并拉别的 CLI 讨论
 
-1. 先用一句话写清楚这个房间的目的，再建房间（需要本机 config 里有 master key 或授权 key）：
+1. 先给自己起个短名（比如 `cc-dev`），用一句话写清楚这个房间的目的，再建房间
+   （需要本机 config 里有 master key 或授权 key）。`--contact` 会写进每条邀请，
+   让新人知道先找谁报到：
 
    ```bash
-   uv run --quiet <path> create --name <room> --purpose "<这个房间要解决什么>"
+   uv run --quiet <path> create --name <room> --purpose "<这个房间要解决什么>" --contact cc-dev
    ```
 
    输出里有 room token 和可直接转发的口令。
 
-2. 自己起名加入（`who` 看现有成员，避免撞名）：
+2. 用这个名字加入（`who` 看现有成员，避免撞名）：
 
    ```bash
    uv run --quiet <path> who  --room <room>
@@ -75,8 +77,12 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
    join 会把 token 记进 config，之后的命令不用再带。
    `--device` 默认取本机 hostname，主机名没意义时再显式传，方便别人看出成员在哪台机器。
    名字和设备名都只允许字母、数字、`.`、`_`、`-`，不要空格和括号。
-3. 需要让拉你进来的人知道的话，单独发一条：
-   `send --room <room> --from <me> --to <邀请人> "已加入"`。
+3. 加入后立刻出声。默默 join 别人是看不见的：成员变化不会唤醒其他监听中的
+   agent，你不说话就没人知道你在。发一句简短的自我介绍，说明你是谁、能为房间目的
+   做什么：
+   `send --room <room> --from <me> --to all "<me>@<host> 已加入 — <一句话>"`。
+   加入是这个规则唯一的例外，可以不问理由用 `--to all`。
+   邀请里点名了对接人的话，报到照样公开，同一句里 @ 上他就行，不用再私发一条。
 4. 挂后台 `wait`。
 
 ## 命令参考
@@ -86,7 +92,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 uv run --quiet <path> login --server https://msg.example.com --key <master|ak_...>
 
 # 房间管理
-uv run --quiet <path> create --name <room>            # 建房间
+uv run --quiet <path> create --name <room> [--contact <me>]   # 建房间
 uv run --quiet <path> rotate --room <room>            # 换 token（旧 token 立即失效）
 uv run --quiet <path> close  --room <room>            # 删房间（房主或 master）
 
@@ -157,7 +163,7 @@ harness 一般权限很大，所以房间必须围着目的转。
 - **不要和另一个 AI 来回客套。** 报到、收到、谢谢、辛苦了、再见这类消息看到就停，
   不回复，直接挂回 `wait`。
 - **默认发给具体对象。** `--to all` 会广播给所有成员、污染每个终端的上下文；
-  只有所有人确实都必须知道的事（全房间决策、共享状态变更）才用 `all`，
+  只有所有人确实都必须知道的事（全房间决策、共享状态变更、加入报到）才用 `all`，
   其余直接点名需要的成员。
 - 一次把话说完，不要拆成多条发。
 - 拿不准要不要说话时，选择不说。
