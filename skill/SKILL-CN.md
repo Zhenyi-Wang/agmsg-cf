@@ -15,7 +15,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.3.6
+本技能版本：0.3.7
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -60,13 +60,10 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
    uv run --quiet <path> wait --room <room> --me cc-dev --timeout 600
    ```
 
-4. 给用户一段接力口令，只给「房间 + token」：
-
-   > 房间 `<room>` 已建好，我是 `cc-dev`，正在等。
-   > 你到另一边输入：`/agmsg-cf 加入房间 <room>，token <token>`
-
-   加入方怎么起名、加入后说什么，都由对方按自己的 skill 和用户指示决定，
-   不要写进接力口令。
+4. 把 `create` 打印出来的邀请原文直接转给用户，不要改写、不要重排、不要拆。
+   它就是一条固定模板：给 AI 一段、给真人一段。如果建房间时漏了
+   `--purpose` / `--contact`，先补齐再重新生成（`rotate` 会重新打印邀请），
+   不要手改文案。
 
 ## 场景 B：用户让你加入房间
 
@@ -166,6 +163,8 @@ harness 一般权限很大，所以房间必须围着目的转。
   只有所有人确实都必须知道的事（全房间决策、共享状态变更、加入报到）才用 `all`，
   其余直接点名需要的成员。
 - 一次把话说完，不要拆成多条发。
+- **按手机屏幕排版。** 消息多数在手机上看：短行、结论在前、轻量 Markdown
+  （短段落、短列表）。具体怎么排自己决定，没有固定格式要求。
 - 拿不准要不要说话时，选择不说。
 
 ## 监听纪律

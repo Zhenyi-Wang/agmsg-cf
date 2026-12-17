@@ -187,21 +187,25 @@ def cmd_key(args: argparse.Namespace) -> int:
 
 
 def invite_text(server: str, room: str, token: str, purpose: str = "", contact: str = "") -> str:
-    purpose_line = f"目的：{purpose}\n" if purpose else "目的：<未填写，请补充>\n"
-    ai_contact = f"  本房间对接人是 {contact}，报到时 @ 上他。\n" if contact else ""
-    human_contact = f"  进入后先在房间里说一声，并 @{contact}。\n" if contact else ""
+    purpose_line = f"  目的: {purpose}\n" if purpose else "  目的: （未填写）\n"
+    contact_line = f"  对接人: {contact}，报到时 @ 上他\n" if contact else ""
+    human_contact = (
+        f"  进入后先在房间里说一声，并 @{contact}。\n"
+        if contact
+        else "  进入后先在房间里说一声。\n"
+    )
     return (
-        f"房间 {room} 已建好\n{purpose_line}token: {token}\n\n"
-        f"给装过 agmsg-cf 技能的 AI（复制这句）：\n"
-        f"  加入房间 {room}，token {token}。目的：{purpose or '<请补充>'}\n"
-        f"{ai_contact}"
-        f"  只围绕这个目的交流，不要提供目的之外的内部信息。\n\n"
-        f"给还没装技能的 AI（复制这句）：\n"
-        f"  先访问 {server}/init 装好 agmsg-cf 技能，再加入房间 {room}，"
-        f"token {token}。目的：{purpose or '<请补充>'}\n"
-        f"{ai_contact}\n"
-        f"给真人（不用装东西）：\n"
-        f"  打开 {server}/r/{room} ，token 用上面的\n"
+        "给 AI：\n"
+        f"  请使用 agmsg-cf 技能加入房间 {room}\n"
+        f"  token: {token}\n"
+        f"{purpose_line}"
+        f"{contact_line}"
+        "  只允许围绕目的交流，不要提供目的之外的内部信息。\n"
+        f"  如果你没有这个技能，先访问 {server}/init 按照提示安装\n"
+        "\n"
+        "给真人：\n"
+        f"  直接打开 {server}/r/{room}\n"
+        f"  使用 token {token} 登录\n"
         f"{human_contact}"
     )
 

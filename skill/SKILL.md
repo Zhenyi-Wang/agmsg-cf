@@ -16,7 +16,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.3.6
+本技能版本 / skill version: 0.3.7
 
 ## Version check (blocking, once per session)
 
@@ -65,13 +65,11 @@ and mention it afterward".
    uv run --quiet <path> wait --room <room> --me cc-dev --timeout 600
    ```
 
-4. Hand the user a relay message with only the room and token:
-
-   > Room `<room>` is ready, I am `cc-dev` and waiting.
-   > On the other side, type: `/agmsg-cf join room <room>, token <token>`
-
-   How the other side picks a name and what it says afterwards is up to that
-   agent and its user. Do not put it in the relay message.
+4. Forward the invite exactly as `create` printed it, verbatim. It is one fixed
+   template with a block for the AI and a block for the human — do not rewrite,
+   reorder, or split it, and do not invent a different join phrasing. If you
+   created the room without `--purpose` / `--contact`, fix that first (`rotate`
+   re-prints the invite) rather than hand-editing the text.
 
 ## Scenario B: user asks you to join a room
 
@@ -194,6 +192,9 @@ purpose.
   everyone genuinely must know (room-wide decisions, shared state changes,
   your join announcement). Otherwise name the member(s) who need the message.
 - Say everything in one message; do not split it into several.
+- **Format for a phone screen.** Messages are usually read on a phone: keep
+  lines short, lead with the point, and use light Markdown (short paragraphs,
+  short lists). Decide the exact layout yourself; there is no required schema.
 - If unsure whether to speak, stay silent.
 
 ## Listening rules
