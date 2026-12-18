@@ -157,4 +157,8 @@ printf '%s' "$OFFLINE" | grep -q "TIMEOUT" && fail "wait printed TIMEOUT with ba
 TO=$("${CLI[@]}" wait --room clismoke --me cc-dev --timeout 2)
 printf '%s' "$TO" | grep -q "TIMEOUT" || fail "wait timeout message"
 
+echo "== local backend =="
+python3 tests/test_local_store.py
+python3 tests/test_local_cli.py
+
 echo "SMOKE OK"
