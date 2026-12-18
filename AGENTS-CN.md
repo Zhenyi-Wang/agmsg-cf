@@ -97,6 +97,8 @@ npx wrangler deploy            # 发布
 ## 可移植性（当前只做 CF）
 
 agmsg-cf 目前只面向 Cloudflare Workers。没有真实的自托管需求前，不要做双后端。
+技能里自带一个客户端本地后端（Python stdlib sqlite3，直读本地文件，无服务端）；
+「单目标」说的是服务端，仍然只有 Workers。
 
 - Cloudflare 专属 API（`ctx.storage.sql`、WS hibernation、`DurableObject` 基类）
   只出现在 `src/room.ts` 和 `src/admin.ts`。`src/index.ts`、`src/auth.ts`、

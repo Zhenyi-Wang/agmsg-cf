@@ -108,6 +108,9 @@ Rules:
 
 agmsg-cf targets Cloudflare Workers only. Keep it that way unless a real
 self-host need appears.
+A client-side local backend lives in the skill itself (Python stdlib
+sqlite3, reading a local file); "single target" refers to the server,
+which remains Workers-only.
 
 - Cloudflare APIs (`ctx.storage.sql`, WebSocket hibernation, the `DurableObject`
   base class) live only in `src/room.ts` and `src/admin.ts`. `src/index.ts`,
