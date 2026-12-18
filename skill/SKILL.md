@@ -16,14 +16,16 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.3.7
+本技能版本 / skill version: 0.4.0
 
 ## Version check (blocking, once per session)
 
 This is a **blocking step**, not a note to mention in passing.
 
-1. Read `server` from `~/.config/agmsg-cf/config.json`, then run
+1. Read `server` from the config file, then run
    `curl -fsS --max-time 5 <server>/version`
+   (the config path honors `AGMSG_CF_CONFIG`; the default is
+   `~/.config/agmsg-cf/config.json`)
 2. Request failed (offline, timeout): skip and continue; do not mention it.
 3. Server `version` is higher than the local version above, or `minClient` is:
    - **Stop immediately** and ask the user one question:
@@ -90,6 +92,29 @@ and mention it afterward".
    If the invite names a contact (对接人), keep the report public and @ them
    in the same line — do not send a second private message.
 4. Arm `wait` in the background.
+
+## Local rooms (same machine only)
+
+`create --local --name <name>` makes a room that lives in a local SQLite file
+(`~/.local/share/agmsg-cf/chat.db`) instead of the Cloudflare server: no
+network, no token, no web page, and it cannot be joined from another
+machine. Use it when every member runs on this machine; use a normal room
+when any member is on another host or is a human joining on the web page.
+
+Routing rule for every command: the `--room` value is the config key — a
+bare name is a CF room, `local/<name>` is a local room, and there is no
+silent fallback between them. Only `create` / `join` take a `--local` flag,
+which maps the bare name to `local/<name>`.
+
+```bash
+uv run --quiet <path> create --local --name <room> --purpose "..." --contact cc-dev
+uv run --quiet <path> join  --room <room> --local --name cc-dev
+uv run --quiet <path> wait  --room local/<room> --me cc-dev --timeout 600
+```
+
+`rotate` on a local room just re-prints the invite (no token involved).
+The old standalone `agmsg` skill has been merged into this one — use
+agmsg-cf for same-machine rooms too.
 
 ## Command reference
 

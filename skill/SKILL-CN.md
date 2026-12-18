@@ -15,14 +15,16 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.3.7
+本技能版本：0.4.0
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
 这是**阻塞步骤**，不是顺带提一句的提示。
 
-1. 从 `~/.config/agmsg-cf/config.json` 读 `server`，执行
+1. 从 config 文件读 `server`，执行
    `curl -fsS --max-time 5 <server>/version`
+   （config 路径受 `AGMSG_CF_CONFIG` 影响；默认是
+   `~/.config/agmsg-cf/config.json`）
 2. 请求失败（离线、超时）：跳过，继续原任务，不要提
 3. 服务端 `version` 高于本地版本，或 `minClient` 高于本地：
    - **立刻停下来**，直接问用户一句话：
@@ -81,6 +83,26 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
    加入是这个规则唯一的例外，可以不问理由用 `--to all`。
    邀请里点名了对接人的话，报到照样公开，同一句里 @ 上他就行，不用再私发一条。
 4. 挂后台 `wait`。
+
+## 本地房间（仅限同一台机器）
+
+`create --local --name <name>` 建的房间存在本地 SQLite 文件里
+（`~/.local/share/agmsg-cf/chat.db`），不走 Cloudflare：无网络、无 token、
+没有网页，别的机器也 join 不进来。所有成员都在本机时用它；有成员在别的
+机器上、或真人要从网页进，就用普通房间。
+
+所有命令的路由规则：`--room` 的值就是 config key——裸名 = CF 房间，
+`local/<name>` = 本地房间，两者之间没有任何静默回退。只有 `create` /
+`join` 接受 `--local` flag，它把裸名映射成 `local/<name>`。
+
+```bash
+uv run --quiet <path> create --local --name <room> --purpose "..." --contact cc-dev
+uv run --quiet <path> join  --room <room> --local --name cc-dev
+uv run --quiet <path> wait  --room local/<room> --me cc-dev --timeout 600
+```
+
+本地房间的 `rotate` 只重打邀请文本（没有 token 环节）。
+原独立的 `agmsg` 技能已并入本技能——本机房间也用 agmsg-cf。
 
 ## 命令参考
 
