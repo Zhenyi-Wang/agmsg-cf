@@ -651,7 +651,7 @@ def cmd_join(args: argparse.Namespace) -> int:
         return 0
     # bare name with no --local: if a local room of that name exists, say so
     # before the token check, otherwise the hint would never surface. An
-    # explicit --token signals CF intent — same-named rooms coexist (spec §5.2).
+    # an explicit token argument signals CF intent — same-named rooms coexist (spec §5.2).
     # 无 --local 的裸名：本地已有同名房间时，在 need_token 之前提示加 --local；
     # 显式 --token 是明确的 CF 意图（两后端允许同名），不提示。
     db_path = local_db_path()
