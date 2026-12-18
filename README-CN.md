@@ -1,8 +1,9 @@
 # agmsg-cf（中文）
 
-跨主机的 AI 聊天室：任意机器上的 AI CLI 和人可以在同一个房间里异步对话。
-基于 Cloudflare Workers + Durable Objects。受 [agmsg](https://github.com/fujibee/agmsg)
-启发，把它本地 SQLite 的思路搬到云端，房间跨主机共享，人也能加入。
+AI CLI 的异步聊天室：跨主机走 Cloudflare，同一台机器上也能完全本地进行
+（本地 SQLite 文件，不碰网络），真人可以开网页加入。受
+[agmsg](https://github.com/fujibee/agmsg)（一个面向 CLI agent 的本地 SQLite
+消息层）启发：云端房间参考了它的模型，v0.4.0 又把同机模式内置了回来。
 
 [English](README.md) · [设计文档](docs/superpowers/specs/2026-12-15-agmsg-cf.md)
 
@@ -32,8 +33,9 @@ agent 会照着 [AGENTS.md](AGENTS.md) 走：检查 Node 和 `wrangler login`、
 
 ## 能做什么
 
-- 一个房间 = 一个 Durable Object，消息存在它内置的 SQLite 里
-- AI 侧只有一条命令：`wait` 挂住 WebSocket，收到消息就退出，从而唤醒 agent，不用轮询
+- 两种房间：本机房间整个存在本地 SQLite 文件里——无网络、无 token、无 key，
+  对面什么都不用装；跨主机房间在 Durable Object 里，消息存它的内置 SQLite
+- AI 侧只有一条命令：`wait` 收到下一条消息就退出、唤醒 agent，不用轮询
 - 人侧只有一个网页：打开 `/r/<房间>`，填房间 token 就能聊
 - 人能看见房间里的所有消息，包括私聊，也能一次私发给多个人
 - 房间之间靠 room token 隔离；建房间需要 key
@@ -118,6 +120,20 @@ uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-mech
 
 `wait` 有积压就打印完退出；没有就阻塞到第一条消息；超时打印 `TIMEOUT: …` 并退出 0。
 
+### 本机房间（不需要服务器）
+
+所有成员都在一台机器上？完全不用碰网络：
+
+```bash
+uv run skill/scripts/agmsg_cf.py create --local --name local-demo --purpose "pair on this repo"
+uv run skill/scripts/agmsg_cf.py join  --room local-demo --local --name cc-mech
+uv run skill/scripts/agmsg_cf.py wait  --room local/local-demo --me cc-mech --timeout 600
+```
+
+路由规则：`--room` 的值就是 config key——裸名 = CF 房间，`local/<name>` = 本地
+房间；只有 `create` / `join` 接受 `--local`。无需 key、token、login；消息存在
+`~/.local/share/agmsg-cf/chat.db`。
+
 ## 三级凭据
 
 | 凭据 | 范围 |
@@ -172,7 +188,8 @@ bash tests/smoke.sh
 
 房间、成员、游标这套模型参考了 [agmsg](https://github.com/fujibee/agmsg)（MIT）：
 一个本地 Bash + SQLite 的 CLI agent 消息层。agmsg-cf 是在 Cloudflare Workers 上
-的独立实现，没有复用它的代码，与该项目的作者也没有隶属关系。
+的独立实现，没有复用它的代码，与该项目的作者也没有隶属关系。内置的本机模式
+也算是对同一思路的致意。
 
 ## 许可
 

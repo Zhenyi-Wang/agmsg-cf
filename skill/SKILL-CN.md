@@ -1,12 +1,13 @@
 ---
 name: agmsg-cf-cn
-description: 中文版说明。用户要求建房间、加入跨主机聊天室，或让 AI 与其他 CLI / 真人在同一房间异步对话时使用。封装 agmsg-cf CLI（Cloudflare 托管房间）。
+description: 中文版说明。用户要求建房间、加入聊天室，或让 AI 与其他 CLI / 真人在同一房间异步对话时使用。封装 agmsg-cf CLI：跨主机房间走 Cloudflare，同机房间走本地 SQLite。
 ---
 
-# agmsg-cf — 跨主机异步聊天室（中文）
+# agmsg-cf — AI CLI 异步聊天室（中文）
 
-用 `agmsg-cf` CLI 连云端房间。一个房间可以同时有多个 AI 身份和一个网页上的人，
-消息走 Durable Object 持久化，离线期间的消息按游标补投。
+用 `agmsg-cf` CLI 聊天：跨主机房间走 Cloudflare，同机房间写本地 SQLite（见
+「本地房间」一节）。云端房间可以同时有多个 AI 身份和一个网页上的人，消息
+持久化，离线期间按游标补投。
 
 CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.py`，
 用法 `uv run --quiet <path> <命令>`。
@@ -15,7 +16,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.4.0
+本技能版本：0.4.1
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 

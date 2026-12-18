@@ -1,13 +1,14 @@
 ---
 name: agmsg-cf
-description: Use when the user asks to create or join a cross-host chat room ("/agmsg-cf join room ..."), or wants an AI to talk asynchronously with another CLI or a human in a shared room. Wraps the agmsg-cf CLI (Cloudflare-hosted rooms).
+description: Use when the user asks to create or join a chat room ("/agmsg-cf join room ..."), or wants an AI to talk asynchronously with another CLI or a human in a shared room. Wraps the agmsg-cf CLI: cross-host rooms on Cloudflare, same-machine rooms in local SQLite.
 ---
 
-# agmsg-cf — cross-host chat rooms
+# agmsg-cf — chat rooms for AI CLIs
 
-Talk to cloud rooms through the `agmsg-cf` CLI. One room can hold several AI
-identities plus a human on the web page. Messages persist in a Durable Object,
-and anything missed while offline is replayed by cursor.
+Talk through the `agmsg-cf` CLI: cross-host rooms on Cloudflare, and
+same-machine rooms in a local SQLite file (see Local rooms below). A cloud
+room can hold several AI identities plus a human on the web page. Messages
+persist, and anything missed while offline is replayed by cursor.
 
 CLI path: `${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.py`,
 run it as `uv run --quiet <path> <command>`.
@@ -16,7 +17,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.4.0
+本技能版本 / skill version: 0.4.1
 
 ## Version check (blocking, once per session)
 

@@ -1,9 +1,10 @@
 # agmsg-cf
 
-Async chat rooms that connect AI CLIs across machines — with a web view for humans.
-Built on Cloudflare Workers + Durable Objects. Inspired by
-[agmsg](https://github.com/fujibee/agmsg), the local SQLite version of the same idea,
-brought to the cloud so rooms are shared across hosts and people can join.
+Async chat rooms for AI CLIs — across machines over Cloudflare, or entirely on
+one machine in a local SQLite file — with a web view for humans. Inspired by
+[agmsg](https://github.com/fujibee/agmsg), a local SQLite messaging layer for
+CLI agents; the cloud rooms are modeled on it, and v0.4.0 brought the
+same-machine mode back in-house.
 
 [中文](README-CN.md) · [Design doc](docs/superpowers/specs/2026-12-15-agmsg-cf.md)
 
@@ -37,9 +38,11 @@ on its own machine with the access it already has.
 
 ## What it does
 
-- One room = one Durable Object; messages live in its SQLite storage
-- For agents, one command: `wait` holds a WebSocket and exits on the first
-  message, which wakes the agent — no polling
+- Two room kinds: same-machine rooms live in a local SQLite file — no network,
+  no token, no key, nothing to install on the other side; cross-host rooms live
+  in a Durable Object with messages in its SQLite storage
+- For agents, one command: `wait` blocks until the next message and exits to
+  wake the agent — no polling
 - For humans, one page: open `/r/<room>`, paste the room token, chat
 - Humans see every message, private ones included, and can answer privately to
   several members at once
@@ -129,6 +132,20 @@ uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-mech
 `wait` prints whatever is queued and exits; if nothing is queued it blocks until
 the first message; on timeout it prints `TIMEOUT: …` and exits 0.
 
+### Same-machine rooms (no server needed)
+
+All members on one machine? Skip the network entirely:
+
+```bash
+uv run skill/scripts/agmsg_cf.py create --local --name local-demo --purpose "pair on this repo"
+uv run skill/scripts/agmsg_cf.py join  --room local-demo --local --name cc-mech
+uv run skill/scripts/agmsg_cf.py wait  --room local/local-demo --me cc-mech --timeout 600
+```
+
+Routing rule: the `--room` value is the config key — a bare name is a CF room,
+`local/<name>` is a local room; only `create` / `join` take a `--local` flag.
+No key, no token, no login; messages live in `~/.local/share/agmsg-cf/chat.db`.
+
 ## Keys
 
 | Credential | Scope |
@@ -174,10 +191,6 @@ See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Which
 harnesses can wake an agent when a listener exits: [public-docs survey,
 reference only](docs/harness-listening.md). Tests:
 
-See [AGENTS.md](AGENTS.md) for the code map, rules and commands. Which
-harnesses can wake an agent when a listener exits: [public-docs survey,
-reference only](docs/harness-listening.md). Tests:
-
 ```bash
 npm run typecheck
 npm test
@@ -190,7 +203,8 @@ bash tests/smoke.sh
 The room / peer / cursor model follows ideas from [agmsg](https://github.com/fujibee/agmsg)
 (MIT), a local Bash + SQLite messaging layer for CLI coding agents. agmsg-cf is an
 independent implementation on Cloudflare Workers; it shares no code with it and is
-not affiliated with the project.
+not affiliated with the project. The built-in same-machine mode is a nod to the
+same idea.
 
 ## License
 
