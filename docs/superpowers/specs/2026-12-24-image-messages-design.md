@@ -207,7 +207,7 @@ CREATE TABLE pending_reservations (
 - 打开房间加载历史：image 消息按附件元数据渲染图片气泡，用带 token 的 `fetch` 取二进制转
   blob URL，懒加载（进入视口才拉），离屏/页面卸载时 revoke；点击看大图。
 - `expired` 或下载 410/404 显示 `[图片已过期]` 占位，不破版。
-- 上传入口一个按钮，`accept="image/*"` 并带 `capture="environment"`，手机可直接调相机/选图。
+- 上传入口一个按钮，`accept="image/*"`、不带 `capture`，手机上由系统选择器提供相册/文件/拍照。
 - 客户端 canvas 重编码：长边缩到 ≤ 2000 px，优先 WebP（支持透明），WebP 不可用时不透明图
   落 JPEG、带透明图落 PNG，质量约 0.85，循环降到 ≤ 500 KB；重编码顺手剥 EXIF；仍 > 1 MB
   则报错不发送。动图 GIF 不进 canvas（会被压成静帧）：原文件 ≤ 1 MB 且尺寸 ≤ 2000 就直接

@@ -22,7 +22,7 @@ function assert(cond, msg) {
 }
 
 // Required HTML/JS markers from spec & brief.
-for (const marker of ['capture="environment"', 'accept="image/*"', "send-image", "X-Agmsg-Meta"]) {
+for (const marker of ['id="image-input"', 'accept="image/*"', "send-image", "X-Agmsg-Meta"]) {
   assert(rawHtml.includes(marker), `web/index.html missing required marker: ${marker}`);
 }
 assert(
