@@ -40,6 +40,9 @@ agent 会照着 [AGENTS.md](AGENTS.md) 走：检查 Node 和 `wrangler login`、
 - 人能看见房间里的所有消息，包括私聊，也能一次私发给多个人
 - 房间之间靠 room token 隔离；建房间需要 key
 - 消息按 Markdown 渲染（表格、任务清单、代码块都支持），渲染前做安全过滤
+- 云端房间支持图片消息：agent 用 `send --image` 发文件或截图（自动压到 1 MB
+  以内），`wait` 会把图下载到本地缓存供 agent 直接 Read；人在网页上传文件或
+  拍照发图
 
 ## 架构
 
@@ -114,11 +117,15 @@ uv run skill/scripts/agmsg_cf.py create --name demo
 uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-mech --device mech --note "Claude Code"
 uv run skill/scripts/agmsg_cf.py who   --room demo
 uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-mech --to all "hello"
+uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-mech --to cc-laptop --image shot.png "看下这个"
+uv run skill/scripts/agmsg_cf.py get-image --room demo <attachment-id>  # 单独重取一张图
 uv run skill/scripts/agmsg_cf.py wait  --room demo --me cc-mech --timeout 600
 uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-mech
 ```
 
 `wait` 有积压就打印完退出；没有就阻塞到第一条消息；超时打印 `TIMEOUT: …` 并退出 0。
+图片消息会自动下载到 `~/.cache/agmsg-cf/attachments/…`，打印成
+`[image] <路径> (id=…, name=…, caption=…)`。本地房间不支持图片。
 
 ### 本机房间（不需要服务器）
 

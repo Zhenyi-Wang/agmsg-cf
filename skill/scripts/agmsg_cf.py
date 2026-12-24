@@ -12,14 +12,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import fcntl
+import http.client
+import io
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -433,8 +439,412 @@ def need_token(cfg: dict, room: str, explicit: str | None) -> str:
     return token
 
 
+# ---------------- image messages / 图片消息 ----------------
+
+MAX_IMAGE_BYTES = 1024 * 1024
+MAX_IMAGE_CAPTION_BYTES = 4096
+ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+CACHE_ROOM_MAX_BYTES = 200 * 1024 * 1024
+IMAGE_CACHE_TTL_S = 7 * 86400
+IMAGE_TARGET_BYTES = 500 * 1024  # 压缩目标 500 KB，硬上限 MAX_IMAGE_BYTES
+IMAGE_MAX_DIM = 2000  # 与网页端 canvas 规则一致
+IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+
+IMAGE_EXPIRED_LABEL = "[图片已过期]"
+IMAGE_FAILED_LABEL = "下载失败"
+
+
+class AttachmentExpired(RuntimeError):
+    """HTTP 410/404: the attachment is gone, retrying will not help."""
+
+
+class AttachmentDownloadError(RuntimeError):
+    """Transient failure (network / 5xx); keep the id so get-image can retry."""
+
+
+def cache_root() -> Path:
+    """Attachment cache dir; AGMSG_CF_CACHE_DIR > XDG_CACHE_HOME > ~/.cache. Always absolute."""
+    env = os.environ.get("AGMSG_CF_CACHE_DIR")
+    if env:
+        return Path(os.path.abspath(Path(env).expanduser()))
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(os.path.abspath(Path(base).expanduser())) / "agmsg-cf" / "attachments"
+
+
+def attachment_cache_path(room: str, attachment_id: str, mime: str) -> Path:
+    # 路径只由本地校验过的字段拼出，id/room/mime 任一非法都不落地
+    if not ATTACHMENT_ID_RE.fullmatch(attachment_id or ""):
+        raise ValueError(f"invalid attachment id: {attachment_id!r}")
+    if not ROOM_NAME_RE.fullmatch(room or ""):
+        raise ValueError(f"invalid room name: {room!r}")
+    ext = IMAGE_EXT.get(mime)
+    if ext is None:
+        raise ValueError(f"unsupported mime: {mime!r}")
+    return cache_root() / room / f"{attachment_id}.{ext}"
+
+
+def _cached_attachment_path(room: str, attachment_id: str) -> Path | None:
+    """Already-downloaded file for this attachment (<id>.* minus in-flight .tmp)."""
+    if not ATTACHMENT_ID_RE.fullmatch(str(attachment_id or "")) or not ROOM_NAME_RE.fullmatch(room or ""):
+        return None
+    d = cache_root() / room
+    if not d.is_dir():
+        return None
+    for p in sorted(d.glob(f"{attachment_id}.*")):
+        if p.is_file() and not p.name.endswith(".tmp"):
+            return p
+    return None
+
+
+def cleanup_cache(
+    root: Path | None = None, now: float | None = None, max_room_bytes: int = CACHE_ROOM_MAX_BYTES
+) -> None:
+    """Drop >7d files, then evict oldest-per-room over the byte cap. Missing dir: no-op.
+
+    启动时顺手清缓存：先删过期，再按房间从最旧删到限额内。
+    """
+    root = Path(root) if root is not None else cache_root()
+    if not root.is_dir():
+        return
+    now = time.time() if now is None else now
+    for room_dir in root.iterdir():
+        if not room_dir.is_dir():
+            continue
+        survivors: list[tuple[float, int, Path]] = []
+        for p in room_dir.iterdir():
+            if not p.is_file():
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if now - st.st_mtime > IMAGE_CACHE_TTL_S:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+            elif not p.name.endswith(".tmp"):
+                # 活跃的 .tmp（正在写）只走过期删除，不参与按容量淘汰
+                survivors.append((st.st_mtime, st.st_size, p))
+        total = sum(size for _, size, _ in survivors)
+        if total <= max_room_bytes:
+            continue
+        for _, size, p in sorted(survivors):  # oldest first / 最旧先删
+            if total <= max_room_bytes:
+                break
+            try:
+                p.unlink()
+                total -= size
+            except OSError:
+                pass
+
+
+def sniff_image_mime(data: bytes) -> str | None:
+    """Magic-byte sniff mirroring src/images.ts; never trust declared types."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return None
+
+
+def encode_image_meta(meta: dict) -> str:
+    """base64url(JSON) for the X-Agmsg-Meta header (unpadded)."""
+    raw = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _normalize_pillow(data: bytes, mime: str, name: str):
+    from PIL import Image, ImageOps  # imported lazily so absent Pillow costs nothing
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        w, h = im.size
+    except Exception:
+        sys.exit(f"cannot decode image: {name}")
+    if mime == "image/gif":
+        # 动图先走直通判定（放在 exif_transpose 前），不能被静态重编码压成静帧；
+        # 对齐网页端：超限直接换图，不缩不放
+        if len(data) <= MAX_IMAGE_BYTES and w <= IMAGE_MAX_DIM and h <= IMAGE_MAX_DIM:
+            return data, mime, w, h
+        sys.exit("animated GIF must be <= 1 MB and <= 2000 px; pick another image or upload via the web page")
+    try:
+        im = ImageOps.exif_transpose(im)  # 摆正顺手丢 EXIF 方向；失败保持原样
+        w, h = im.size
+    except Exception:
+        pass
+    if max(w, h) > IMAGE_MAX_DIM:
+        im.thumbnail((IMAGE_MAX_DIM, IMAGE_MAX_DIM))
+        w, h = im.size
+    has_alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+    formats = [("WEBP", "image/webp")]
+    if not has_alpha:
+        formats.append(("JPEG", "image/jpeg"))
+    formats.append(("PNG", "image/png"))
+    best: tuple[bytes, str] | None = None
+    for quality in range(85, 4, -10):  # 85 -> 75 -> 65 ...
+        for fmt, fm in formats:
+            try:
+                # 统一先归一到 RGBA/RGB 再编码：WEBP/PNG 有透明走 RGBA，
+                # 不透明走 RGB；JPEG 一律 RGB；避开 P/L 等模式的编码器差异
+                if fmt == "JPEG":
+                    src = im.convert("RGB")
+                elif has_alpha:
+                    src = im.convert("RGBA")
+                else:
+                    src = im.convert("RGB")
+                buf = io.BytesIO()
+                if fmt == "PNG":
+                    src.save(buf, "PNG", optimize=True)
+                else:
+                    src.save(buf, fmt, quality=quality)
+                cand = buf.getvalue()
+            except Exception:
+                continue
+            if len(cand) <= IMAGE_TARGET_BYTES:
+                return cand, fm, w, h
+            if len(cand) <= MAX_IMAGE_BYTES and best is None:
+                best = (cand, fm)  # 取首个（即最高质量档）≤1MB，而不是最低质量最小值
+        formats = [(f, m) for f, m in formats if f != "PNG"]  # PNG ignores quality
+        if not formats:
+            break
+    if best is not None:  # 没到 500 KB 目标但仍在 1 MB 硬上限内，接受
+        return best[0], best[1], w, h
+    sys.exit(f"cannot compress {name} under 1 MB; pick another image or upload via the web page")
+
+
+def _magick_source_has_alpha(data: bytes, mime: str) -> bool:
+    # 没有 Pillow 时只能便宜地探一下：PNG 看 IHDR color type，WebP 一律当有透明
+    if mime == "image/png":
+        return len(data) > 25 and data[25] in (4, 6)
+    return mime == "image/webp"
+
+
+def _normalize_magick(exe: str, path: Path, data: bytes, mime: str):
+    has_alpha = _magick_source_has_alpha(data, mime)
+    formats = [("webp", "image/webp")]
+    if not has_alpha:
+        formats.append(("jpg", "image/jpeg"))
+    formats.append(("png", "image/png"))
+    base = [exe, str(path), "-auto-orient", "-strip", "-resize", "2000x2000>"]
+    failed: set[str] = set()
+    best: tuple[bytes, str] | None = None
+    with tempfile.TemporaryDirectory(prefix="agmsg-img-") as td:
+        for quality in range(85, 4, -10):  # 质量档在外层，与 Pillow 逻辑对齐
+            for fmt, fm in formats:
+                if fmt in failed or (fm == "image/png" and quality != 85):
+                    continue  # -quality is a no-op for PNG
+                target = os.path.join(td, f"out.{fmt}")
+                try:
+                    r = subprocess.run(
+                        [*base, "-quality", str(quality), target],
+                        capture_output=True,
+                        timeout=60,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    return None
+                if r.returncode != 0:
+                    failed.add(fmt)  # 该格式编码器缺失，后面档位不再尝试
+                    continue
+                try:
+                    cand = Path(target).read_bytes()
+                except OSError:
+                    continue
+                if not cand:
+                    continue
+                if len(cand) <= IMAGE_TARGET_BYTES:
+                    return cand, fm, None, None
+                if len(cand) <= MAX_IMAGE_BYTES and best is None:
+                    best = (cand, fm)  # 首个（最高质量）≤1MB 优先
+            formats = [(f, m) for f, m in formats if f != "png"]
+            if not formats:
+                break
+    return best
+
+
+def normalize_image(path: Path) -> tuple[bytes, str, int | None, int | None]:
+    """Sniff + compress to web-parity rules; returns (bytes, mime, width, height).
+
+    先魔数嗅探再动任何工具，SVG/HTML 在进 ImageMagick 之前就被拒。
+    """
+    p = Path(path)
+    # 先读 12 字节头做魔数嗅探：不合规的超大文件不会被整个读进内存
+    try:
+        with open(p, "rb") as fh:
+            head = fh.read(12)
+    except OSError as err:
+        sys.exit(f"cannot read image: {p.name} ({err})")
+    mime = sniff_image_mime(head)
+    if mime is None:
+        sys.exit(f"unsupported image type: {p.name} (only JPEG/PNG/WebP/GIF are accepted)")
+    data = p.read_bytes()
+    try:
+        import PIL  # noqa: F401  — tests disable Pillow by setting sys.modules["PIL"]=None
+
+        return _normalize_pillow(data, mime, p.name)
+    except ImportError:
+        pass
+    exe = shutil.which("magick") or shutil.which("convert")
+    if exe:
+        exe = os.path.realpath(exe)  # 定死到真实二进制，避免中途 PATH 变化
+        if mime == "image/gif":
+            if len(data) <= MAX_IMAGE_BYTES:
+                return data, mime, None, None
+            sys.exit("animated GIF must be <= 1 MB; pick another image or upload via the web page")
+        out = _normalize_magick(exe, p, data, mime)
+        if out is not None:
+            return out
+        sys.exit(f"cannot compress {p.name} under 1 MB; pick another image or upload via the web page")
+    # 无工具兜底：只收已 ≤ 1 MB 的规范图片
+    if len(data) > MAX_IMAGE_BYTES:
+        sys.exit(
+            f"image is {len(data)} bytes (> 1 MB) and no Pillow/ImageMagick is available; "
+            "compress it first or upload via the web page"
+        )
+    return data, mime, None, None
+
+
+def api_raw(
+    server: str,
+    path: str,
+    *,
+    method: str = "POST",
+    token: str | None = None,
+    data: bytes | None = None,
+    headers: dict | None = None,
+) -> dict:
+    """Like api() but with a raw (non-JSON) request body, e.g. image uploads."""
+    url = server.rstrip("/") + path
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("User-Agent", USER_AGENT)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode()
+        try:
+            msg = json.loads(raw).get("error", raw)
+        except Exception:
+            msg = raw
+        raise HttpError(err.code, msg) from None
+
+
+def download_image(server: str, room: str, token: str, attachment: dict) -> Path:
+    """Fetch one attachment into the cache and return its path (idempotent).
+
+    扩展名按响应 Content-Type（未知则嗅探响应字节）定，不依赖 attachment.mime，
+    所以 get-image 只知道 id 也能落对文件。
+    """
+    att_id = str(attachment.get("id") or "")
+    if not ATTACHMENT_ID_RE.fullmatch(att_id):
+        raise ValueError(f"invalid attachment id: {att_id!r}")
+    # room 进 URL 和路径前先校验：非法值不发请求、不拼路径
+    if not ROOM_NAME_RE.fullmatch(room or ""):
+        raise ValueError(f"invalid room name: {room!r}")
+    cached = _cached_attachment_path(room, att_id)
+    if cached is not None:
+        return cached
+    url = server.rstrip("/") + f"/api/rooms/{room}/attachments/{att_id}"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", USER_AGENT)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read()
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    except urllib.error.HTTPError as err:
+        if err.code in (404, 410):
+            raise AttachmentExpired(f"attachment expired: {att_id}") from None
+        raise AttachmentDownloadError(f"download failed: {att_id} (HTTP {err.code})") from None
+    except (OSError, http.client.HTTPException) as err:
+        # IncompleteRead / 断流等按瞬时错误处理，保留 id 供 get-image 重试
+        raise AttachmentDownloadError(f"download failed: {att_id} ({err})") from None
+    mime = ctype if ctype in IMAGE_EXT else sniff_image_mime(body)
+    if not body or mime is None:
+        raise AttachmentDownloadError(f"download failed: {att_id} (unknown image format)")
+    path = attachment_cache_path(room, att_id, mime)
+    root = cache_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(root, 0o700)
+            # 仅 XDG 模式下 root.parent 是我们自建的 agmsg-cf 层，才收紧；
+            # AGMSG_CF_CACHE_DIR 时父目录归用户（可能是 $HOME），绝不触碰
+            if not os.environ.get("AGMSG_CF_CACHE_DIR"):
+                os.chmod(root.parent, 0o700)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+    except OSError as err:
+        raise AttachmentDownloadError(f"cache write failed: {att_id} ({err})") from None
+    tmp: str | None = None
+    try:
+        # 隐藏、唯一的 .tmp 名：<id>.* glob 不会把它误当成品命中
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{att_id}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp = fh.name
+            fh.write(body)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as err:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+        raise AttachmentDownloadError(f"cache write failed: {att_id} ({err})") from None
+    return path
+
+
+def _decorate_history_image(room: str, m: dict) -> None:
+    """history: report an already-cached path or a marker, never download."""
+    if m.get("kind") != "image":
+        return
+    att = m.get("attachment") or {}
+    cached = _cached_attachment_path(room, att.get("id") or "")
+    if cached is not None:
+        m["_image"] = str(cached)
+    elif att.get("expired"):
+        m["_image"] = IMAGE_EXPIRED_LABEL
+    else:
+        m["_image"] = "-"
+
+
+def _decorate_wait_image(server: str, room: str, token: str, m: dict) -> None:
+    """wait: auto-download images; expired/failed labels keep the id visible."""
+    if m.get("kind") != "image":
+        return
+    att = m.get("attachment") or {}
+    if att.get("expired"):
+        m["_image"] = IMAGE_EXPIRED_LABEL
+        return
+    try:
+        m["_image"] = str(download_image(server, room, token, att))
+    except AttachmentExpired:
+        m["_image"] = IMAGE_EXPIRED_LABEL
+    except (AttachmentDownloadError, ValueError):
+        # 非法 id/room 也按下载失败处理：不中断 wait，保留 id 供 get-image 重试
+        m["_image"] = IMAGE_FAILED_LABEL
+
+
 def fmt_msg(m: dict) -> str:
     ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["ts"] / 1000))
+    if m.get("kind") == "image":
+        att = m.get("attachment") or {}
+        label = m.get("_image")
+        if label is None:
+            label = IMAGE_EXPIRED_LABEL if att.get("expired") else "-"
+        return (
+            f"[{ts}] {m['from']} -> {m['to']}: [image] {label} "
+            f"(id={att.get('id', '-')}, name={att.get('name', 'image')}, caption={m.get('text', '')})"
+        )
     return f"[{ts}] {m['from']} -> {m['to']}: {m['text']}"
 
 
@@ -714,6 +1124,41 @@ def cmd_who(args: argparse.Namespace) -> int:
 
 def cmd_send(args: argparse.Namespace) -> int:
     cfg = load_config()
+    if args.image is not None:
+        # 图片命令一律先拦本地房间，再进任何 local/CF 逻辑；--image "" 也算图片请求
+        if is_local_key(args.room):
+            sys.exit("本地房间不支持图片")
+        token = need_token(cfg, args.room, args.token)
+        img = Path(args.image).expanduser()
+        if not img.is_file():
+            sys.exit(f"image not found: {args.image}")
+        # 带 --image 时位置参数只当 caption，绝不读 stdin；caption 先于压缩校验
+        caption = (args.message or "").strip()
+        if len(caption.encode("utf-8")) > MAX_IMAGE_CAPTION_BYTES:
+            sys.exit(f"caption too large ({MAX_IMAGE_CAPTION_BYTES} bytes max)")
+        data, _mime, width, height = normalize_image(img)
+        meta = {
+            "from": args.sender,
+            "to": args.to,  # 原样字符串，服务端自己拆
+            "name": img.name,
+            "width": width,
+            "height": height,
+            "caption": caption,
+        }
+        res = api_raw(
+            cfg["server"],
+            f"/api/rooms/{args.room}/send-image",
+            method="POST",
+            token=token,
+            data=data,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Agmsg-Meta": encode_image_meta(meta),
+            },
+        )
+        ids = ", ".join(str(m["id"]) for m in res["messages"])
+        print(f"sent to {args.to} (id {ids})")
+        return 0
     if is_local_key(args.room):
         # same error messages as the CF server (src/index.ts send); the local
         # check order (sender → targets → size) is per the plan brief
@@ -787,7 +1232,23 @@ def cmd_history(args: argparse.Namespace) -> int:
         token=need_token(cfg, args.room, args.token),
     )
     for m in res["messages"]:
+        _decorate_history_image(args.room, m)
         print(fmt_msg(m))
+    return 0
+
+
+def cmd_get_image(args: argparse.Namespace) -> int:
+    # id 校验先于一切：非法 id 绝不拼进下载路径
+    if not ATTACHMENT_ID_RE.fullmatch(args.attachment_id or ""):
+        sys.exit("invalid attachment id")
+    if is_local_key(args.room):
+        sys.exit("本地房间不支持图片")
+    if not is_valid_room_name(args.room):
+        sys.exit("invalid room name")
+    cfg = load_config()
+    token = need_token(cfg, args.room, args.token)
+    path = download_image(cfg["server"], args.room, token, {"id": args.attachment_id})
+    print(str(path))
     return 0
 
 
@@ -941,6 +1402,9 @@ def cmd_wait(args: argparse.Namespace) -> int:
     if not msgs:
         print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
         return 0
+    # cursor 已落盘，再逐条下载图片；单张失败只标 下载失败，不影响后续消息
+    for m in msgs:
+        _decorate_wait_image(cfg["server"], args.room, token, m)
     for m in msgs:
         print(fmt_msg(m))
     return 0
@@ -995,11 +1459,12 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--token", default=None)
     q.set_defaults(func=cmd_who)
 
-    q = sub.add_parser("send", help="send a message")
+    q = sub.add_parser("send", help="send a message (or an image with --image)")
     q.add_argument("--room", required=True)
     q.add_argument("--from", dest="sender", required=True)
     q.add_argument("--to", required=True)
     q.add_argument("--token", default=None)
+    q.add_argument("--image", default=None, metavar="PATH", help="send an image file (JPEG/PNG/WebP/GIF, auto-compressed; message becomes the caption)")
     q.add_argument("message", nargs="?", default="")
     q.set_defaults(func=cmd_send)
 
@@ -1024,14 +1489,28 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--token", default=None)
     q.set_defaults(func=cmd_leave)
 
+    q = sub.add_parser("get-image", help="download one attachment into the cache and print its path")
+    q.add_argument("--room", required=True)
+    q.add_argument("--token", default=None)
+    q.add_argument("attachment_id", metavar="ID")
+    q.set_defaults(func=cmd_get_image)
+
     return p
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    with contextlib.suppress(OSError):  # cache GC must never block a command
+        cleanup_cache()
     try:
         return args.func(args)
-    except (HttpError, LocalRoomExists, sqlite3.OperationalError) as err:
+    except (
+        HttpError,
+        LocalRoomExists,
+        sqlite3.OperationalError,
+        AttachmentExpired,
+        AttachmentDownloadError,
+    ) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
 

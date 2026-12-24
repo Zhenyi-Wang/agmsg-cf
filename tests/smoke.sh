@@ -20,7 +20,7 @@ cleanup() {
   [ -n "${DEV_PID:-}" ] && kill "$DEV_PID" 2>/dev/null || true
   [ -n "${DEV_PID:-}" ] && pkill -P "$DEV_PID" 2>/dev/null || true
   pkill -f "wrangler dev --port ${PORT}" 2>/dev/null || true
-  rm -f "$AGMSG_CF_CONFIG"
+  rm -f "$AGMSG_CF_CONFIG" /tmp/agmsg-img-* /tmp/agmsg-cap.json /tmp/agmsg-smoke.tar.gz
 }
 trap cleanup EXIT
 
@@ -30,7 +30,10 @@ sleep 1
 rm -rf .wrangler/state
 
 echo "== starting wrangler dev on :$PORT =="
-npx wrangler dev --port "$PORT" > "$LOG" 2>&1 &
+npx wrangler dev --port "$PORT" \
+  --var MASTER_KEY:"$MASTER" \
+  --var ATTACHMENT_ROOM_CAP_BYTES:600000 \
+  --var ATTACHMENT_GLOBAL_CAP_BYTES:900000 > "$LOG" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 60); do
   grep -q 'Ready on' "$LOG" && break
@@ -112,6 +115,236 @@ curl -s -X DELETE "$BASE/api/rooms/captest" -H "Authorization: Bearer $MASTER" >
 echo "== websocket =="
 node tests/ws.test.mjs "$BASE" "$MASTER"
 node tests/ws-edge.test.mjs "$BASE" "$MASTER"
+
+echo "== image messages =="
+create_room_token() {
+  curl -s -X POST "$BASE/api/rooms" -H "Authorization: Bearer $MASTER" \
+    -H 'content-type: application/json' -d "{\"name\":\"$1\"}" \
+    | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])'
+}
+b64meta() {
+  python3 -c 'import base64,sys;print(base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip("="))' "$1"
+}
+make_jpeg() {
+  python3 -c 'import sys;n=int(sys.argv[2]);open(sys.argv[1],"wb").write(b"\xff\xd8\xff\xe0"+b"x"*(n-4))' "$1" "$2"
+}
+send_img_code() {
+  local room="$1" tok="$2" meta="$3" file="$4"
+  curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+    -X POST "$BASE/api/rooms/$room/send-image" \
+    -H "Authorization: Bearer $tok" \
+    -H "X-Agmsg-Meta: $meta" \
+    --data-binary "@$file"
+}
+
+# 1. Basic upload (300 KB)
+IMGROOM_TOK=$(create_room_token "imgroom")
+make_jpeg /tmp/agmsg-img-300k.jpg 307200
+META1=$(b64meta '{"from":"alice","to":"all","name":"a.jpg","width":100,"height":100,"caption":"pic1"}')
+RESP1=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/imgroom/send-image" \
+  -H "Authorization: Bearer $IMGROOM_TOK" -H "X-Agmsg-Meta: $META1" \
+  --data-binary @/tmp/agmsg-img-300k.jpg)
+CODE1=$(printf '%s' "$RESP1" | tail -n1)
+BODY1=$(printf '%s' "$RESP1" | sed '$d')
+[ "$CODE1" = "201" ] || fail "image upload expected 201 got $CODE1: $BODY1"
+ATT1=$(printf '%s' "$BODY1" | python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)
+m = d["messages"][0]
+assert m["kind"] == "image", m
+assert m["text"] == "pic1", m
+att = m["attachment"]
+assert re.match(r"^[0-9a-f]{32}$", att["id"]), att
+assert att["mime"] == "image/jpeg" and att["size"] == 307200 and att["expired"] is False, att
+assert att["name"] == "a.jpg" and att["width"] == 100 and att["height"] == 100, att
+assert "data" not in m and "data" not in att
+print(att["id"])
+') || fail "image upload response check failed: $BODY1"
+
+# 2. History metadata check (no base64/data)
+HIST1=$(curl -s "$BASE/api/rooms/imgroom/history?me=bob" -H "Authorization: Bearer $IMGROOM_TOK")
+printf '%s' "$HIST1" | grep -q '"kind":"image"' || fail "history missing kind:image"
+printf '%s' "$HIST1" | grep -q '"attachment"' || fail "history missing attachment"
+printf '%s' "$HIST1" | grep -q '"data"' && fail "history leaked data field"
+
+# 3. Download + auth + headers + error codes
+curl -s -D /tmp/agmsg-img-hdrs.txt -o /tmp/agmsg-img-dl.jpg \
+  -H "Authorization: Bearer $IMGROOM_TOK" "$BASE/api/rooms/imgroom/attachments/$ATT1"
+grep -qi '^content-type: image/jpeg' /tmp/agmsg-img-hdrs.txt || fail "missing Content-Type header"
+grep -qi '^content-length: 307200' /tmp/agmsg-img-hdrs.txt || fail "missing Content-Length header"
+grep -qi '^x-content-type-options: nosniff' /tmp/agmsg-img-hdrs.txt || fail "missing nosniff header"
+grep -qi "^content-security-policy: default-src 'none'" /tmp/agmsg-img-hdrs.txt || fail "missing CSP header"
+grep -qi '^cache-control: private, max-age=3600' /tmp/agmsg-img-hdrs.txt || fail "missing Cache-Control header"
+SHA_UP=$(sha256sum /tmp/agmsg-img-300k.jpg | awk '{print $1}')
+SHA_DL=$(sha256sum /tmp/agmsg-img-dl.jpg | awk '{print $1}')
+[ "$SHA_UP" = "$SHA_DL" ] || fail "downloaded sha256 mismatch"
+[ "$(code "$BASE/api/rooms/imgroom/attachments/$ATT1")" = "401" ] || fail "download without token not 401"
+[ "$(code -H "Authorization: Bearer $IMGROOM_TOK" "$BASE/api/rooms/imgroom/attachments/bad-id")" = "400" ] || fail "malformed id not 400"
+[ "$(code -H "Authorization: Bearer $IMGROOM_TOK" "$BASE/api/rooms/imgroom/attachments/00000000000000000000000000000000")" = "404" ] || fail "unknown id not 404"
+
+# 4. Invalid uploads
+printf '<svg xmlns="http://www.w3.org/2000/svg"></svg>' > /tmp/agmsg-img-svg.svg
+[ "$(send_img_code imgroom "$IMGROOM_TOK" "$META1" /tmp/agmsg-img-svg.svg)" = "415" ] || fail "svg not 415"
+make_jpeg /tmp/agmsg-img-over.jpg 1048577
+[ "$(send_img_code imgroom "$IMGROOM_TOK" "$META1" /tmp/agmsg-img-over.jpg)" = "413" ] || fail "oversize not 413"
+[ "$(send_img_code imgroom "$IMGROOM_TOK" "not-valid-meta!!!" /tmp/agmsg-img-300k.jpg)" = "400" ] || fail "bad meta not 400"
+printf 'x' > /tmp/agmsg-img-1b.bin
+[ "$(send_img_code imgroom "$IMGROOM_TOK" "$META1" /tmp/agmsg-img-1b.bin)" = "415" ] || fail "1-byte body not 415"
+
+# 5. Multi-target shares one attachment id
+make_jpeg /tmp/agmsg-img-500.jpg 500
+META_MULTI=$(b64meta '{"from":"alice","to":"a,b","name":"m.jpg","width":10,"height":10,"caption":"multi"}')
+RESP_MULTI=$(curl -s -X POST "$BASE/api/rooms/imgroom/send-image" \
+  -H "Authorization: Bearer $IMGROOM_TOK" -H "X-Agmsg-Meta: $META_MULTI" \
+  --data-binary @/tmp/agmsg-img-500.jpg)
+ATT_MULTI=$(printf '%s' "$RESP_MULTI" | python3 -c '
+import json, sys
+msgs = json.load(sys.stdin)["messages"]
+assert len(msgs) == 2 and msgs[0]["to"] == "a" and msgs[1]["to"] == "b", msgs
+assert msgs[0]["attachment"]["id"] == msgs[1]["attachment"]["id"], msgs
+print(msgs[0]["attachment"]["id"])
+') || fail "multi-target response check failed: $RESP_MULTI"
+curl -s "$BASE/api/rooms/imgroom/history?me=a" -H "Authorization: Bearer $IMGROOM_TOK" | grep -q "$ATT_MULTI" || fail "multi-target history me=a missing"
+curl -s "$BASE/api/rooms/imgroom/history?me=b" -H "Authorization: Bearer $IMGROOM_TOK" | grep -q "$ATT_MULTI" || fail "multi-target history me=b missing"
+[ "$(code -H "Authorization: Bearer $IMGROOM_TOK" "$BASE/api/rooms/imgroom/attachments/$ATT_MULTI")" = "200" ] || fail "multi-target attachment download failed"
+
+# 5b. Empty caption falls back to "[image]"
+make_jpeg /tmp/agmsg-img-100b.jpg 100
+META_EMPTY_CAP=$(b64meta '{"from":"alice","to":"all","name":"empty.jpg","width":null,"height":null,"caption":"   "}')
+RESP_EMPTY_CAP=$(curl -s -X POST "$BASE/api/rooms/imgroom/send-image" \
+  -H "Authorization: Bearer $IMGROOM_TOK" -H "X-Agmsg-Meta: $META_EMPTY_CAP" \
+  --data-binary @/tmp/agmsg-img-100b.jpg)
+printf '%s' "$RESP_EMPTY_CAP" | python3 -c '
+import json, sys
+m = json.load(sys.stdin)["messages"][0]
+assert m["text"] == "[image]", m
+assert m["attachment"]["name"] == "empty.jpg" and m["attachment"]["width"] is None and m["attachment"]["height"] is None, m
+' || fail "empty caption fallback check failed: $RESP_EMPTY_CAP"
+curl -s "$BASE/api/rooms/imgroom/history?me=bob" -H "Authorization: Bearer $IMGROOM_TOK" | grep -q '"text":"\[image\]"' || fail "empty caption fallback missing in history"
+
+# 6. Global & local quota scenarios (fresh state)
+[ "$(code -X DELETE "$BASE/api/rooms/imgroom" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete imgroom"
+
+TOK_A=$(create_room_token "img-a")
+TOK_B=$(create_room_token "img-b")
+TOK_C=$(create_room_token "img-c")
+make_jpeg /tmp/agmsg-img-300e.jpg 300000
+make_jpeg /tmp/agmsg-img-100e.jpg 100000
+META_Q=$(b64meta '{"from":"q","to":"all","name":"q.jpg","width":null,"height":null,"caption":""}')
+
+ATT_A=$(curl -s -X POST "$BASE/api/rooms/img-a/send-image" -H "Authorization: Bearer $TOK_A" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+ATT_B=$(curl -s -X POST "$BASE/api/rooms/img-b/send-image" -H "Authorization: Bearer $TOK_B" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+ATT_C1=$(curl -s -X POST "$BASE/api/rooms/img-c/send-image" -H "Authorization: Bearer $TOK_C" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+RESP_C2=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/img-c/send-image" -H "Authorization: Bearer $TOK_C" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-100e.jpg)
+[ "$(printf '%s' "$RESP_C2" | tail -n1)" = "201" ] || fail "img-c 100k upload failed"
+ATT_C2=$(printf '%s' "$RESP_C2" | sed '$d' | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+
+[ "$(code -H "Authorization: Bearer $TOK_A" "$BASE/api/rooms/img-a/attachments/$ATT_A")" = "410" ] || fail "img-a old attachment not evicted (410)"
+curl -s "$BASE/api/rooms/img-a/history?me=u" -H "Authorization: Bearer $TOK_A" | grep -q '"expired":true' || fail "img-a history missing expired:true"
+[ "$(code -H "Authorization: Bearer $TOK_C" "$BASE/api/rooms/img-c/attachments/$ATT_C2")" = "200" ] || fail "img-c new attachment not 200"
+[ "$(code -H "Authorization: Bearer $TOK_B" "$BASE/api/rooms/img-b/attachments/$ATT_B")" = "200" ] || fail "img-b attachment should remain 200"
+[ "$(code -H "Authorization: Bearer $TOK_C" "$BASE/api/rooms/img-c/attachments/$ATT_C1")" = "200" ] || fail "img-c first attachment should remain 200"
+
+[ "$(code -X DELETE "$BASE/api/rooms/img-a" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-a"
+[ "$(code -X DELETE "$BASE/api/rooms/img-b" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-b"
+[ "$(code -X DELETE "$BASE/api/rooms/img-c" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-c"
+
+# Local room cap test
+TOK_D=$(create_room_token "img-d")
+make_jpeg /tmp/agmsg-img-300001.jpg 300001
+ATT_D1=$(curl -s -X POST "$BASE/api/rooms/img-d/send-image" -H "Authorization: Bearer $TOK_D" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300001.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+RESP_D2=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/img-d/send-image" -H "Authorization: Bearer $TOK_D" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300001.jpg)
+[ "$(printf '%s' "$RESP_D2" | tail -n1)" = "201" ] || fail "img-d second upload failed"
+ATT_D2=$(printf '%s' "$RESP_D2" | sed '$d' | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+[ "$(code -H "Authorization: Bearer $TOK_D" "$BASE/api/rooms/img-d/attachments/$ATT_D1")" = "410" ] || fail "img-d first attachment not self-trimmed (410)"
+[ "$(code -H "Authorization: Bearer $TOK_D" "$BASE/api/rooms/img-d/attachments/$ATT_D2")" = "200" ] || fail "img-d second attachment not 200"
+[ "$(code -X DELETE "$BASE/api/rooms/img-d" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-d"
+
+# 7. Self-evict + cross-room concurrency
+TOK_S1=$(create_room_token "img-s1")
+TOK_S2=$(create_room_token "img-s2")
+TOK_S3=$(create_room_token "img-s3")
+ATT_S1_OLD=$(curl -s -X POST "$BASE/api/rooms/img-s1/send-image" -H "Authorization: Bearer $TOK_S1" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+ATT_S2=$(curl -s -X POST "$BASE/api/rooms/img-s2/send-image" -H "Authorization: Bearer $TOK_S2" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+ATT_S3=$(curl -s -X POST "$BASE/api/rooms/img-s3/send-image" -H "Authorization: Bearer $TOK_S3" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-300e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+RESP_S1_NEW=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/img-s1/send-image" -H "Authorization: Bearer $TOK_S1" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-100e.jpg)
+[ "$(printf '%s' "$RESP_S1_NEW" | tail -n1)" = "201" ] || fail "img-s1 self-evict upload failed"
+ATT_S1_NEW=$(printf '%s' "$RESP_S1_NEW" | sed '$d' | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+[ "$(code -H "Authorization: Bearer $TOK_S1" "$BASE/api/rooms/img-s1/attachments/$ATT_S1_OLD")" = "410" ] || fail "img-s1 old attachment not 410"
+[ "$(code -H "Authorization: Bearer $TOK_S1" "$BASE/api/rooms/img-s1/attachments/$ATT_S1_NEW")" = "200" ] || fail "img-s1 new attachment not 200"
+[ "$(code -H "Authorization: Bearer $TOK_S2" "$BASE/api/rooms/img-s2/attachments/$ATT_S2")" = "200" ] || fail "img-s2 should still be 200"
+[ "$(code -H "Authorization: Bearer $TOK_S3" "$BASE/api/rooms/img-s3/attachments/$ATT_S3")" = "200" ] || fail "img-s3 should still be 200"
+[ "$(code -X DELETE "$BASE/api/rooms/img-s1" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-s1"
+[ "$(code -X DELETE "$BASE/api/rooms/img-s2" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-s2"
+[ "$(code -X DELETE "$BASE/api/rooms/img-s3" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-s3"
+
+TOK_G1=$(create_room_token "img-g1")
+TOK_G2=$(create_room_token "img-g2")
+TOK_F1=$(create_room_token "img-f1")
+TOK_F2=$(create_room_token "img-f2")
+make_jpeg /tmp/agmsg-img-400e.jpg 400000
+ATT_G1=$(curl -s -X POST "$BASE/api/rooms/img-g1/send-image" -H "Authorization: Bearer $TOK_G1" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-400e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+sleep 0.06
+ATT_G2=$(curl -s -X POST "$BASE/api/rooms/img-g2/send-image" -H "Authorization: Bearer $TOK_G2" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-400e.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+
+curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/img-f1/send-image" -H "Authorization: Bearer $TOK_F1" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-100e.jpg > /tmp/agmsg-img-f1.out &
+PID_F1=$!
+curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/img-f2/send-image" -H "Authorization: Bearer $TOK_F2" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-100e.jpg > /tmp/agmsg-img-f2.out &
+PID_F2=$!
+wait "$PID_F1" "$PID_F2"
+[ "$(tail -n1 /tmp/agmsg-img-f1.out)" = "201" ] || fail "concurrent img-f1 not 201: $(cat /tmp/agmsg-img-f1.out)"
+[ "$(tail -n1 /tmp/agmsg-img-f2.out)" = "201" ] || fail "concurrent img-f2 not 201: $(cat /tmp/agmsg-img-f2.out)"
+ATT_F1=$(sed '$d' /tmp/agmsg-img-f1.out | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+ATT_F2=$(sed '$d' /tmp/agmsg-img-f2.out | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+
+C_G1=$(code -H "Authorization: Bearer $TOK_G1" "$BASE/api/rooms/img-g1/attachments/$ATT_G1")
+C_G2=$(code -H "Authorization: Bearer $TOK_G2" "$BASE/api/rooms/img-g2/attachments/$ATT_G2")
+C_F1=$(code -H "Authorization: Bearer $TOK_F1" "$BASE/api/rooms/img-f1/attachments/$ATT_F1")
+C_F2=$(code -H "Authorization: Bearer $TOK_F2" "$BASE/api/rooms/img-f2/attachments/$ATT_F2")
+[ "$C_F1" = "200" ] && [ "$C_F2" = "200" ] || fail "concurrent f1/f2 downloads failed ($C_F1, $C_F2)"
+[ "$C_G1" = "410" ] || [ "$C_G2" = "410" ] || fail "neither img-g1 nor img-g2 was evicted ($C_G1, $C_G2)"
+REACHABLE=0
+[ "$C_G1" = "200" ] && REACHABLE=$((REACHABLE + 400000))
+[ "$C_G2" = "200" ] && REACHABLE=$((REACHABLE + 400000))
+REACHABLE=$((REACHABLE + 100000 + 100000))
+[ "$REACHABLE" -le 900000 ] || fail "reachable bytes $REACHABLE exceeded 900000"
+
+[ "$(code -X DELETE "$BASE/api/rooms/img-g1" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-g1"
+[ "$(code -X DELETE "$BASE/api/rooms/img-g2" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-g2"
+[ "$(code -X DELETE "$BASE/api/rooms/img-f1" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-f1"
+[ "$(code -X DELETE "$BASE/api/rooms/img-f2" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-f2"
+
+# 8. Prune orphan
+TOK_P=$(create_room_token "img-p")
+ATT_P=$(curl -s -X POST "$BASE/api/rooms/img-p/send-image" -H "Authorization: Bearer $TOK_P" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-500.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+python3 -c 'import json;print(json.dumps({"from":"cap","to":[f"p{i}" for i in range(1,5002)],"text":"bulk"}))' > /tmp/agmsg-cap.json
+[ "$(code -X POST "$BASE/api/rooms/img-p/send" -H "Authorization: Bearer $TOK_P" -H 'content-type: application/json' --data-binary @/tmp/agmsg-cap.json)" = "201" ] || fail "img-p bulk send"
+[ "$(code -H "Authorization: Bearer $TOK_P" "$BASE/api/rooms/img-p/attachments/$ATT_P")" = "404" ] || fail "pruned orphan attachment not 404"
+curl -s "$BASE/api/rooms/img-p/history?me=p1" -H "Authorization: Bearer $TOK_P" | grep -q '"kind":"image"' && fail "pruned image message still in p1 history"
+[ "$(code -X DELETE "$BASE/api/rooms/img-p" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-p"
+
+# 9. WebSocket image live + offline replay
+node tests/ws-image.test.mjs "$BASE" "$MASTER"
+
+# 10. Rotate token & close room
+TOK_R=$(create_room_token "img-r")
+ATT_R=$(curl -s -X POST "$BASE/api/rooms/img-r/send-image" -H "Authorization: Bearer $TOK_R" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-500.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
+NEW_R=$(curl -s -X POST "$BASE/api/rooms/img-r/rotate-token" -H "Authorization: Bearer $MASTER" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+[ "$(code -H "Authorization: Bearer $TOK_R" "$BASE/api/rooms/img-r/attachments/$ATT_R")" = "401" ] || fail "old token still downloads after rotate"
+curl -s -o /tmp/agmsg-img-r.jpg -H "Authorization: Bearer $NEW_R" "$BASE/api/rooms/img-r/attachments/$ATT_R"
+[ "$(sha256sum /tmp/agmsg-img-500.jpg | awk '{print $1}')" = "$(sha256sum /tmp/agmsg-img-r.jpg | awk '{print $1}')" ] || fail "rotated token download mismatch"
+[ "$(code -X DELETE "$BASE/api/rooms/img-r" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete img-r"
+[ "$(code -H "Authorization: Bearer $NEW_R" "$BASE/api/rooms/img-r/attachments/$ATT_R")" = "404" ] || fail "closed room attachment not 404"
+
+# 11. Text regression: kind:"text"
+printf '%s' "$SENT" | grep -q '"kind":"text"' || fail "text send missing kind:text"
 
 echo "== page & markdown =="
 PAGE=$(curl -s "$BASE/r/smoke")

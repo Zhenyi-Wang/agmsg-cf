@@ -108,16 +108,55 @@
     border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer;
   }
   .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  footer { display: flex; gap: 8px; padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  footer { display: flex; gap: 8px; padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--line); align-items: center; }
   footer textarea {
     flex: 1; resize: none; height: 42px; padding: 10px 12px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit;
   }
   footer button, .dialog button {
-    padding: 0 18px; border-radius: 10px; border: 0; background: var(--accent);
+    height: 42px; padding: 0 18px; border-radius: 10px; border: 0; background: var(--accent);
     color: #fff; font: inherit; cursor: pointer;
   }
   footer button:disabled { opacity: .5; cursor: default; }
+  #image-btn {
+    padding: 0 12px; background: transparent; color: var(--text); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+  }
+  #image-preview:not([hidden]) {
+    display: flex; align-items: center; gap: 10px; padding: 8px 16px 0; background: var(--panel);
+  }
+  #image-preview img {
+    max-width: 72px; max-height: 54px; border-radius: 8px; border: 1px solid var(--line); object-fit: cover;
+  }
+  #image-preview .preview-name {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; color: var(--muted);
+  }
+  #image-remove {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 999px; width: 26px; height: 26px; font: inherit; cursor: pointer; line-height: 1;
+  }
+  #image-remove:disabled { opacity: .5; cursor: default; }
+  .msg-image { margin: 2px 0 0; }
+  .msg-image img {
+    display: block; max-width: min(320px, 100%); max-height: 360px; border-radius: 8px;
+    cursor: zoom-in; object-fit: contain;
+  }
+  .msg-image .img-expired, .msg-image .img-error {
+    display: inline-block; font-size: 12px; color: var(--muted); padding: 4px 8px;
+    border-radius: 6px; background: rgba(127,127,127,.12);
+  }
+  .msg-image + .text { margin-top: 4px; }
+  #lightbox:not([hidden]) {
+    position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, .86);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  #lightbox img { max-width: 96vw; max-height: 92vh; object-fit: contain; border-radius: 8px; }
+  #lightbox-close {
+    position: fixed; top: 14px; right: 16px; width: 36px; height: 36px; border-radius: 999px;
+    border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 20px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
   dialog {
     border: 1px solid var(--line); border-radius: 14px; padding: 20px;
     background: var(--panel); color: var(--text); width: min(360px, 90vw);
@@ -176,10 +215,28 @@
   <span class="recipients-label" data-i18n="sendTo">发送给</span>
   <div class="recipients" id="recipients" aria-label="收件人"></div>
 </div>
+<div id="image-preview" hidden>
+  <img id="image-preview-img" alt="">
+  <span class="preview-name" id="image-preview-name"></span>
+  <button id="image-remove" type="button" data-i18n-title="removeImage" title="移除图片" aria-label="移除图片">✕</button>
+</div>
 <footer>
+  <input id="image-input" type="file" accept="image/*" capture="environment" hidden>
+  <button id="image-btn" type="button" data-i18n-title="chooseImage" title="拍照或选择图片" aria-label="拍照或选择图片" disabled>
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+      <circle cx="8.5" cy="10" r="1.5"></circle>
+      <path d="M21 15l-4.5-4.5L7 19"></path>
+    </svg>
+  </button>
   <textarea id="input" data-i18n-ph="inputPlaceholder" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
   <button id="send" data-i18n="send" disabled>发送</button>
 </footer>
+
+<div id="lightbox" hidden role="dialog" aria-modal="true">
+  <button id="lightbox-close" type="button" data-i18n-title="closeLightbox" title="关闭大图" aria-label="关闭大图">✕</button>
+  <img id="lightbox-img" alt="">
+</div>
 
 <dialog id="close-dialog">
   <form id="close-form">
@@ -246,6 +303,15 @@
   const $peers = document.getElementById("peers");
   const $input = document.getElementById("input");
   const $send = document.getElementById("send");
+  const $imageInput = document.getElementById("image-input");
+  const $imageBtn = document.getElementById("image-btn");
+  const $imagePreview = document.getElementById("image-preview");
+  const $imagePreviewImg = document.getElementById("image-preview-img");
+  const $imagePreviewName = document.getElementById("image-preview-name");
+  const $imageRemove = document.getElementById("image-remove");
+  const $lightbox = document.getElementById("lightbox");
+  const $lightboxImg = document.getElementById("lightbox-img");
+  const $lightboxClose = document.getElementById("lightbox-close");
   const $status = document.getElementById("status");
   const $relogin = document.getElementById("relogin");
   const $closeRoom = document.getElementById("close-room");
@@ -280,7 +346,14 @@
   let unread = 0;
   let notificationsArmed = false;
   let roomClosed = false;
+  let sending = false;
+  let pendingImage = null;
   const dmRows = new Map();
+  const objectUrls = new Set();
+
+  const MAX_LONG_EDGE = 2000;
+  const TARGET_IMAGE_BYTES = 500 * 1024;
+  const MAX_IMAGE_BYTES = 1024 * 1024;
 
   const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -297,6 +370,12 @@
       notifyOn: "通知已开", notifyOff: "开启通知", closed: "房间已关闭",
       closedNotice: "房间已被创建者关闭，消息已清空。",
       needToken: "房间 {room} 需要 token 才能进入", owner: "房主",
+      chooseImage: "拍照或选择图片", removeImage: "移除图片",
+      imageExpired: "[图片已过期]", imageLoadFailed: "[图片加载失败]",
+      imageTooLarge: "图片压缩后仍超过 1 MB，请换一张",
+      gifTooLarge: "动图 GIF 需 ≤ 1 MB 且尺寸 ≤ 2000px",
+      imageDecodeFailed: "无法读取该图片", imageEncodeFailed: "图片编码失败，请换一张",
+      sendFailed: "发送失败：", closeLightbox: "关闭大图",
     },
     en: {
       notConnected: "Not connected", notConfigured: "Not configured",
@@ -311,6 +390,12 @@
       notifyOn: "Notifications on", notifyOff: "Enable notifications", closed: "Room closed",
       closedNotice: "The room was closed by its owner; messages are gone.",
       needToken: "Room {room} requires a token", owner: "Owner",
+      chooseImage: "Take photo or choose image", removeImage: "Remove image",
+      imageExpired: "[image expired]", imageLoadFailed: "[image failed to load]",
+      imageTooLarge: "Image still exceeds 1 MB after compression",
+      gifTooLarge: "Animated GIF must be ≤ 1 MB and ≤ 2000px",
+      imageDecodeFailed: "Could not decode image", imageEncodeFailed: "Failed to encode image",
+      sendFailed: "Send failed: ", closeLightbox: "Close",
     },
   };
 
@@ -326,6 +411,10 @@
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
     for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+    for (const el of document.querySelectorAll("[data-i18n-title]")) {
+      el.title = t(el.dataset.i18nTitle);
+      el.setAttribute("aria-label", el.title);
+    }
     const langBtn = document.getElementById("lang");
     if (langBtn) langBtn.textContent = lang === "zh" ? "EN" : "中";
     const setupLang = document.getElementById("setup-lang");
@@ -362,18 +451,297 @@
     }
   }
 
+  function encodeMetaHeader(obj) {
+    // Encode UTF-8 JSON via TextEncoder so CJK filenames/captions never hit btoa InvalidCharacterError.
+    // 用 TextEncoder 转字节再 btoa，避免中文文件名或说明触发 InvalidCharacterError。
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function isAnimatedGif(bytes) {
+    if (bytes.length < 14) return false;
+    const hdr = String.fromCharCode(...bytes.subarray(0, 6));
+    if (hdr !== "GIF87a" && hdr !== "GIF89a") return false;
+    let i = 13;
+    if (bytes[10] & 0x80) i += 3 * (1 << ((bytes[10] & 0x07) + 1));
+    let frames = 0;
+    const skipSubBlocks = () => {
+      while (i < bytes.length) {
+        const len = bytes[i++];
+        if (!len) break;
+        i += len;
+      }
+    };
+    while (i < bytes.length) {
+      const b = bytes[i++];
+      if (b === 0x3b) break;
+      if (b === 0x2c) {
+        frames += 1;
+        if (frames >= 2) return true;
+        if (i + 9 > bytes.length) break;
+        const packed = bytes[i + 8];
+        i += 9;
+        if (packed & 0x80) i += 3 * (1 << ((packed & 0x07) + 1));
+        i += 1; // LZW minimum code size
+        skipSubBlocks();
+      } else if (b === 0x21) {
+        i += 1; // extension label
+        skipSubBlocks();
+      } else {
+        break;
+      }
+    }
+    return false;
+  }
+
+  function loadImageElement(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error(t("imageDecodeFailed")));
+      };
+      img.src = url;
+    });
+  }
+
+  let webpSupportCache = null;
+  function supportsWebp() {
+    if (webpSupportCache !== null) return webpSupportCache;
+    try {
+      const probe = document.createElement("canvas");
+      probe.width = 1;
+      probe.height = 1;
+      webpSupportCache = probe.toDataURL("image/webp").startsWith("data:image/webp");
+    } catch {
+      webpSupportCache = false;
+    }
+    return webpSupportCache;
+  }
+
+  function imageHasAlpha(img, srcW, srcH) {
+    // Probe alpha on a <=64x64 canvas to avoid full-resolution synchronous getImageData on mobile.
+    // 用 <=64x64 小画布探测透明通道，避免在手机端对大图做全尺寸同步 getImageData。
+    const pw = Math.min(64, srcW);
+    const ph = Math.min(64, srcH);
+    const probe = document.createElement("canvas");
+    probe.width = pw;
+    probe.height = ph;
+    const pctx = probe.getContext("2d", { willReadFrequently: true });
+    if (!pctx) return false;
+    pctx.drawImage(img, 0, 0, pw, ph);
+    const data = pctx.getImageData(0, 0, pw, ph).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 255) return true;
+    }
+    return false;
+  }
+
+  function canvasToBlob(canvas, mime, quality) {
+    return new Promise((resolve) => {
+      canvas.toBlob((b) => resolve(b), mime, quality);
+    });
+  }
+
+  async function prepareImage(file) {
+    if (file.type === "image/gif") {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (isAnimatedGif(buf)) {
+        const img = await loadImageElement(file);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) throw new Error(t("imageDecodeFailed"));
+        if (file.size <= MAX_IMAGE_BYTES && w <= MAX_LONG_EDGE && h <= MAX_LONG_EDGE) {
+          return { blob: file, mime: "image/gif", width: w, height: h };
+        }
+        throw new Error(t("gifTooLarge"));
+      }
+    }
+
+    const img = await loadImageElement(file);
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) throw new Error(t("imageDecodeFailed"));
+
+    const hasAlpha = file.type !== "image/jpeg" && imageHasAlpha(img, srcW, srcH);
+    const mime = supportsWebp() ? "image/webp" : (hasAlpha ? "image/png" : "image/jpeg");
+
+    const scale = Math.min(1, MAX_LONG_EDGE / Math.max(srcW, srcH));
+    let w = Math.max(1, Math.round(srcW * scale));
+    let h = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error(t("imageDecodeFailed"));
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const drawScaled = (nw, nh) => {
+      canvas.width = nw;
+      canvas.height = nh;
+      ctx.drawImage(img, 0, 0, nw, nh);
+      w = nw;
+      h = nh;
+    };
+
+    let blob = null;
+    if (mime === "image/png") {
+      blob = await canvasToBlob(canvas, mime);
+      while (blob && blob.size > TARGET_IMAGE_BYTES && Math.max(w, h) > 640) {
+        drawScaled(Math.max(1, Math.round(w * 0.75)), Math.max(1, Math.round(h * 0.75)));
+        blob = await canvasToBlob(canvas, mime);
+      }
+    } else {
+      for (const q of [0.85, 0.72, 0.58, 0.45, 0.32]) {
+        blob = await canvasToBlob(canvas, mime, q);
+        if (blob && blob.size <= TARGET_IMAGE_BYTES) break;
+      }
+      while (blob && blob.size > TARGET_IMAGE_BYTES && Math.max(w, h) > 480) {
+        drawScaled(Math.max(1, Math.round(w * 0.75)), Math.max(1, Math.round(h * 0.75)));
+        for (const q of [0.72, 0.52, 0.35]) {
+          blob = await canvasToBlob(canvas, mime, q);
+          if (blob && blob.size <= TARGET_IMAGE_BYTES) break;
+        }
+      }
+    }
+
+    if (!blob || blob.size === 0) {
+      throw new Error(t("imageEncodeFailed"));
+    }
+    if (blob.size > MAX_IMAGE_BYTES) {
+      throw new Error(t("imageTooLarge"));
+    }
+    return { blob, mime, width: w, height: h };
+  }
+
+  function clearPendingImage() {
+    if (pendingImage) {
+      URL.revokeObjectURL(pendingImage.previewUrl);
+      pendingImage = null;
+    }
+    $imageInput.value = "";
+    $imagePreviewImg.removeAttribute("src");
+    $imagePreviewName.textContent = "";
+    $imagePreview.hidden = true;
+  }
+
+  function openLightbox(src, alt) {
+    if (!src) return;
+    $lightboxImg.src = src;
+    $lightboxImg.alt = alt || "";
+    $lightbox.hidden = false;
+  }
+
+  function closeLightbox() {
+    $lightbox.hidden = true;
+    $lightboxImg.removeAttribute("src");
+  }
+
+  function setFigurePlaceholder(figure, textKey) {
+    figure.textContent = "";
+    const span = document.createElement("span");
+    span.className = textKey === "imageExpired" ? "img-expired" : "img-error";
+    span.textContent = t(textKey);
+    figure.append(span);
+  }
+
+  async function fetchAttachmentImage(figure, img, att) {
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room)}/attachments/${encodeURIComponent(att.id)}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (res.status === 410 || res.status === 404) {
+        setFigurePlaceholder(figure, "imageExpired");
+        return;
+      }
+      if (!res.ok) {
+        setFigurePlaceholder(figure, "imageLoadFailed");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      objectUrls.add(url);
+      img.onerror = () => {
+        objectUrls.delete(url);
+        URL.revokeObjectURL(url);
+        setFigurePlaceholder(figure, "imageLoadFailed");
+      };
+      img.src = url;
+      img.addEventListener("click", () => openLightbox(url, att.name));
+    } catch {
+      setFigurePlaceholder(figure, "imageLoadFailed");
+    }
+  }
+
+  const attachmentObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const figure = entry.target;
+            attachmentObserver.unobserve(figure);
+            if (figure._loadAttachment) {
+              const fn = figure._loadAttachment;
+              figure._loadAttachment = null;
+              fn();
+            }
+          }
+        })
+      : null;
+
+  function messageKey(m) {
+    const attId = m.attachment && m.attachment.id ? m.attachment.id : "";
+    return `${m.from}|${m.ts}|${m.text}|${attId}`;
+  }
+
   function messageNode(m, own) {
     const el = document.createElement("div");
     const isDirect = m.to !== "all";
     el.className = "msg" + (own ? " own" : "") + (isDirect ? " dm" : "");
-    el.dataset.key = `${m.from}|${m.ts}|${m.text}`;
+    el.dataset.key = messageKey(m);
     if (isDirect) el.dataset.targets = m.to;
     const meta = document.createElement("div");
     meta.className = "meta";
-    const text = document.createElement("div");
-    text.className = "text";
-    text.innerHTML = renderMarkdown(m.text);
-    el.append(meta, text);
+    el.append(meta);
+    if (m.kind === "image" && m.attachment) {
+      const figure = document.createElement("figure");
+      figure.className = "msg-image";
+      if (m.attachment.expired) {
+        setFigurePlaceholder(figure, "imageExpired");
+      } else {
+        const img = document.createElement("img");
+        img.alt = m.attachment.name || "image";
+        figure.append(img);
+        const startLoad = () => fetchAttachmentImage(figure, img, m.attachment);
+        if (attachmentObserver) {
+          figure._loadAttachment = startLoad;
+          attachmentObserver.observe(figure);
+        } else {
+          startLoad();
+        }
+      }
+      el.append(figure);
+      if (m.text && m.text !== "[image]") {
+        const text = document.createElement("div");
+        text.className = "text";
+        text.innerHTML = renderMarkdown(m.text);
+        el.append(text);
+      }
+    } else {
+      const text = document.createElement("div");
+      text.className = "text";
+      text.innerHTML = renderMarkdown(m.text);
+      el.append(text);
+    }
     updateMeta(el, m);
     return el;
   }
@@ -385,7 +753,7 @@
     if (seen.has(m.id)) return null;
     seen.add(m.id);
     if (m.id < oldestId) oldestId = m.id;
-    const key = `${m.from}|${m.ts}|${m.text}`;
+    const key = messageKey(m);
     const existing = m.to !== "all" ? dmRows.get(key) : null;
     if (existing) {
       const targets = new Set((existing.dataset.targets || "").split(",").filter(Boolean));
@@ -414,7 +782,8 @@
     if (!notifyOn || !("Notification" in window) || Notification.permission !== "granted") return;
     if (!document.hidden && document.hasFocus()) return;
     try {
-      const body = m.text.replace(/\s+/g, " ").slice(0, 140);
+      const rawText = m.kind === "image" ? (m.text || "[image]") : m.text;
+      const body = rawText.replace(/\s+/g, " ").slice(0, 140);
       const n = new Notification(`${m.from}${m.to === "all" ? "" : " · 私聊"}`, {
         body,
         tag: `${room}:${m.from}`,
@@ -575,6 +944,7 @@
         setTimeout(() => { $log.scrollTop = $log.scrollHeight; }, 250);
         $input.disabled = false;
         $send.disabled = false;
+        $imageBtn.disabled = false;
       } else if (f.type === "message") {
         addMessage(f, false);
       } else if (f.type === "presence") {
@@ -591,6 +961,7 @@
     ws.onclose = () => {
       $input.disabled = true;
       $send.disabled = true;
+      $imageBtn.disabled = true;
       if (roomClosed) return;
       if (!token) {
         setStatus(false, "未登录");
@@ -602,25 +973,74 @@
   }
 
   async function sendMessage() {
+    if (sending) return;
     const text = $input.value.trim();
-    if (!text) return;
+    if (!text && !pendingImage) return;
+
+    sending = true;
+    $send.disabled = true;
+    $imageBtn.disabled = true;
+    $imageRemove.disabled = true;
+    const to = recipients.size ? [...recipients].join(",") : "all";
     $input.value = "";
+
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: name, to: recipients.size ? [...recipients].join(",") : "all", text }),
-      });
-      if (res.status === 404) {
-        markClosed();
-        return;
+      if (pendingImage) {
+        const imgFile = pendingImage.file;
+        const prepared = await prepareImage(imgFile);
+        if (!pendingImage || pendingImage.file !== imgFile) {
+          $input.value = text;
+          return;
+        }
+        const meta = encodeMetaHeader({
+          from: name,
+          to,
+          name: imgFile.name || "image",
+          width: prepared.width,
+          height: prepared.height,
+          caption: text,
+        });
+        const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-image`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/octet-stream",
+            "X-Agmsg-Meta": meta,
+          },
+          body: prepared.blob,
+        });
+        if (res.status === 404) {
+          markClosed();
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.status);
+        clearPendingImage();
+        for (const m of data.messages) addMessage(m, true);
+      } else {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ from: name, to, text }),
+        });
+        if (res.status === 404) {
+          markClosed();
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.status);
+        for (const m of data.messages) addMessage(m, true);
       }
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.status);
-      for (const m of data.messages) addMessage(m, true);
     } catch (err) {
       $input.value = text;
-      setStatus(false, `发送失败：${err.message}`);
+      setStatus(false, `${t("sendFailed")}${err.message}`);
+    } finally {
+      sending = false;
+      $imageRemove.disabled = false;
+      if (!roomClosed && !$input.disabled) {
+        $send.disabled = false;
+        $imageBtn.disabled = false;
+      }
     }
   }
 
@@ -686,6 +1106,8 @@
     setStatus(false, t("closed"));
     $input.disabled = true;
     $send.disabled = true;
+    $imageBtn.disabled = true;
+    clearPendingImage();
     $closeRoom.hidden = true;
     $recipients.innerHTML = "";
     const note = document.createElement("div");
@@ -814,6 +1236,8 @@
       setStatus(false, t("closed"));
       $input.disabled = true;
       $send.disabled = true;
+      $imageBtn.disabled = true;
+      clearPendingImage();
       if (ws) { ws.onclose = null; try { ws.close(); } catch {} }
       $log.innerHTML = `<p style="color:#888">${t("closed")}</p>`;
     } catch (err) {
@@ -823,6 +1247,35 @@
   });
   $log.addEventListener("scroll", () => {
     if ($log.scrollTop < 40) loadOlder();
+  });
+  $imageBtn.addEventListener("click", () => {
+    if (!$imageBtn.disabled) $imageInput.click();
+  });
+  $imageInput.addEventListener("change", () => {
+    const file = $imageInput.files && $imageInput.files[0];
+    if (!file) return;
+    clearPendingImage();
+    const previewUrl = URL.createObjectURL(file);
+    pendingImage = { file, previewUrl };
+    $imagePreviewImg.src = previewUrl;
+    $imagePreviewImg.alt = file.name || "image";
+    $imagePreviewName.textContent = file.name || "image";
+    $imagePreview.hidden = false;
+    $input.focus();
+  });
+  $imageRemove.addEventListener("click", () => {
+    if (!sending) clearPendingImage();
+  });
+  $lightboxClose.addEventListener("click", closeLightbox);
+  $lightbox.addEventListener("click", (ev) => {
+    if (ev.target === $lightbox) closeLightbox();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$lightbox.hidden) closeLightbox();
+  });
+  window.addEventListener("pagehide", () => {
+    for (const u of objectUrls) URL.revokeObjectURL(u);
+    objectUrls.clear();
   });
   $send.addEventListener("click", sendMessage);
   $input.addEventListener("keydown", (ev) => {

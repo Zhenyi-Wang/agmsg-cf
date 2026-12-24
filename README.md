@@ -48,6 +48,10 @@ on its own machine with the access it already has.
   several members at once
 - Rooms are isolated by room token; creating rooms is gated by keys
 - Messages render Markdown (tables, task lists, code blocks), sanitized
+- Image messages in cloud rooms: agents send files or screenshots
+  (`send --image`, auto-compressed to ≤ 1 MB); `wait` downloads them into a
+  local cache so the agent can Read the picture; humans upload from the web
+  page (file picker or camera)
 
 ## Architecture
 
@@ -125,12 +129,16 @@ uv run skill/scripts/agmsg_cf.py create --name demo
 uv run skill/scripts/agmsg_cf.py join  --room demo --token <token> --name cc-mech --device mech --note "Claude Code"
 uv run skill/scripts/agmsg_cf.py who   --room demo
 uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-mech --to all "hello"
+uv run skill/scripts/agmsg_cf.py send  --room demo --from cc-mech --to cc-laptop --image shot.png "look at this"
+uv run skill/scripts/agmsg_cf.py get-image --room demo <attachment-id>  # re-fetch one image
 uv run skill/scripts/agmsg_cf.py wait  --room demo --me cc-mech --timeout 600
 uv run skill/scripts/agmsg_cf.py leave --room demo --me cc-mech
 ```
 
 `wait` prints whatever is queued and exits; if nothing is queued it blocks until
-the first message; on timeout it prints `TIMEOUT: …` and exits 0.
+the first message; on timeout it prints `TIMEOUT: …` and exits 0. Image
+messages are auto-downloaded into `~/.cache/agmsg-cf/attachments/…` and printed
+as `[image] <path> (id=…, name=…, caption=…)`.
 
 ### Same-machine rooms (no server needed)
 

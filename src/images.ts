@@ -1,0 +1,163 @@
+import { isValidPeerName } from "./auth";
+
+// 图片消息的服务端工具：魔数嗅探、文件名清洗、attachment id、meta 头编解码。
+
+export type ImageMime = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+export const MAX_IMAGE_BYTES = 1_048_576;
+export const MAX_IMAGE_CAPTION_BYTES = 4_096;
+export const ATTACHMENT_ID_RE = /^[0-9a-f]{32}$/;
+
+export interface ParsedImageMeta {
+  from: string;
+  to: string[];
+  name: string;
+  width: number | null;
+  height: number | null;
+  caption: string;
+}
+
+function startsWith(bytes: Uint8Array, offset: number, sig: number[]): boolean {
+  if (bytes.length < offset + sig.length) return false;
+  for (let i = 0; i < sig.length; i++) {
+    if (bytes[offset + i] !== sig[i]) return false;
+  }
+  return true;
+}
+
+/** Magic-byte sniff only — never trust the client-declared content type. */
+export function sniffImageMime(data: Uint8Array | ArrayBuffer): ImageMime | null {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (startsWith(bytes, 0, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61])) return "image/gif"; // GIF87a
+  if (startsWith(bytes, 0, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])) return "image/gif"; // GIF89a
+  if (startsWith(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, 8, [0x57, 0x45, 0x42, 0x50])) {
+    return "image/webp"; // RIFF....WEBP
+  }
+  if (startsWith(bytes, 0, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  return null;
+}
+
+const MIME_EXT: Record<ImageMime, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+/** Reduce a client-supplied filename to a safe basename for display/storage. */
+export function sanitizeFilename(name: string, mime: ImageMime): string {
+  // Normalize Windows separators first so basename works across slash styles.
+  let s = name.replace(/\\/g, "/");
+  s = s.slice(s.lastIndexOf("/") + 1);
+  s = s.replace(/[\x00-\x1f\x7f]/g, "");
+  s = s.replace(/[\\/:*?"<>|]/g, "_");
+  s = s.trim().replace(/^[. ]+/, "").replace(/[. ]+$/, "");
+  s = s.slice(0, 120);
+  return s.length > 0 ? s : `image.${MIME_EXT[mime]}`;
+}
+
+function toHexLower(bytes: Uint8Array): string {
+  let out = "";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+}
+
+export function newAttachmentId(): string {
+  return toHexLower(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+export function isValidAttachmentId(id: string): boolean {
+  return ATTACHMENT_ID_RE.test(id);
+}
+
+function utf8ToBase64url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64urlToUtf8(value: string): string | null {
+  try {
+    let b64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4 !== 0) b64 += "=";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export function encodeImageMeta(meta: ParsedImageMeta): string {
+  return utf8ToBase64url(JSON.stringify(meta));
+}
+
+function parseDimension(value: unknown): number | null | undefined {
+  // undefined = invalid signal; null = absent/unknown; number = validated size.
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 20000) return value;
+  return undefined;
+}
+
+/** Decode and validate an X-Image-Meta header value; returns null if unusable. */
+export function parseImageMeta(header: string | null): ParsedImageMeta | null {
+  if (!header) return null;
+  const jsonText = base64urlToUtf8(header);
+  if (jsonText === null) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.from !== "string" || !isValidPeerName(obj.from)) return null;
+
+  // Targets may arrive as an array or a comma-separated string; "all" collapses.
+  let targets: string[] | null = null;
+  if (Array.isArray(obj.to)) {
+    if (obj.to.every((t) => typeof t === "string")) targets = obj.to as string[];
+  } else if (typeof obj.to === "string") {
+    targets = obj.to.split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+  }
+  if (targets === null || targets.length === 0) return null;
+  if (targets.includes("all")) {
+    targets = ["all"];
+  } else if (!targets.every((t) => isValidPeerName(t))) {
+    return null;
+  }
+
+  if (typeof obj.name !== "string") return null;
+
+  const caption = typeof obj.caption === "string" ? obj.caption.trim() : null;
+  if (caption === null) return null;
+  if (new TextEncoder().encode(caption).length > MAX_IMAGE_CAPTION_BYTES) return null;
+
+  const width = parseDimension(obj.width);
+  const height = parseDimension(obj.height);
+  if (width === undefined || height === undefined) return null;
+
+  return {
+    from: obj.from,
+    to: targets,
+    name: obj.name,
+    width: width ?? null,
+    height: height ?? null,
+    caption,
+  };
+}
+
+export class ImageApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+  ) {
+    super(code);
+    this.name = "ImageApiError";
+  }
+}

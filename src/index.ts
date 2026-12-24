@@ -12,6 +12,7 @@ import {
   json,
   tokenFromRequest,
 } from "./auth";
+import { isValidAttachmentId } from "./images";
 import type { AppEnv } from "./types";
 
 export { Admin, Room };
@@ -130,6 +131,24 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
       const room = decodePath(path.slice(4));
       if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");
       if ((await adminStub(env).roomOwner(room)) === null) return errorResponse(404, "room not found");
+      return roomStub(env, room).fetch(req);
+    }
+
+    const sendImageMatch = path.match(/^\/api\/rooms\/([^/]+)\/send-image$/);
+    if (req.method === "POST" && sendImageMatch) {
+      const room = decodePath(sendImageMatch[1] ?? "");
+      if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");
+      if ((await adminStub(env).roomOwner(room)) === null) return errorResponse(404, "room not found");
+      return roomStub(env, room).fetch(req);
+    }
+
+    const attachmentMatch = path.match(/^\/api\/rooms\/([^/]+)\/attachments\/([^/]+)$/);
+    if (req.method === "GET" && attachmentMatch) {
+      const room = decodePath(attachmentMatch[1] ?? "");
+      if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");
+      if ((await adminStub(env).roomOwner(room)) === null) return errorResponse(404, "room not found");
+      const id = decodePath(attachmentMatch[2] ?? "");
+      if (!id || !isValidAttachmentId(id)) return errorResponse(400, "invalid attachment id");
       return roomStub(env, room).fetch(req);
     }
 

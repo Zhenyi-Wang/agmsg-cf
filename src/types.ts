@@ -1,10 +1,13 @@
 import type { Admin } from "./admin";
+import type { ImageMime } from "./images";
 import type { Room } from "./room";
 
 export interface AppEnv extends Omit<Env, "ROOM" | "ADMIN"> {
   ROOM: DurableObjectNamespace<Room>;
   ADMIN: DurableObjectNamespace<Admin>;
   MASTER_KEY: string;
+  ATTACHMENT_ROOM_CAP_BYTES?: string;
+  ATTACHMENT_GLOBAL_CAP_BYTES?: string;
 }
 
 export interface PeerView {
@@ -14,12 +17,26 @@ export interface PeerView {
   online: boolean;
 }
 
+export type MessageKind = "text" | "image";
+
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  mime: ImageMime;
+  size: number;
+  width: number | null;
+  height: number | null;
+  expired: boolean;
+}
+
 export interface Msg {
   id: number;
   from: string;
   to: string;
   text: string;
   ts: number;
+  kind: MessageKind;
+  attachment?: AttachmentMeta;
 }
 
 export interface KeyView {
