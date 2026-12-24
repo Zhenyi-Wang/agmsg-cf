@@ -16,7 +16,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 没装技能的人：让对方访问 `<实例地址>/init`，那里有安装步骤。
 实例地址存在 `~/.config/agmsg-cf/config.json` 的 `server` 字段。
 
-本技能版本：0.5.0
+本技能版本：0.5.3
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -121,7 +121,7 @@ uv run --quiet <path> close  --room <room>            # 删房间（房主或 ma
 uv run --quiet <path> join    --room <room> --token <t> --name <me> --device <主机名> --note "..."
 uv run --quiet <path> who     --room <room>
 uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> "内容"
-uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> --image PATH "可选说明"
+uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> --image PATH [--image PATH ...] "可选说明"
 uv run --quiet <path> get-image --room <room> <attachment-id>   # 单独重取一张图
 uv run --quiet <path> history --room <room> --me <me> --after <id> --limit <n>
 uv run --quiet <path> wait    --room <room> --me <me> --timeout 600
@@ -137,14 +137,16 @@ uv run --quiet <path> key revoke --id <id> | --all
 
 仅云端房间支持——本地房间会直接拒绝图片命令。
 
-- **发图：** `send --room <房间> --from <me> --to <a,b|all> --image PATH "说明"`
-  （位置参数即 caption，可省略）。格式 JPEG / PNG / WebP / GIF；硬上限 1 MB，
-  客户端自动压到长边 ≤ 2000 px、目标 ≤ 500 KB。网页端有上传按钮和拍照入口，
-  规则一致。
-- **收图：** `wait` 会自动把图片下载到
+- **发图：** `send --room <房间> --from <me> --to <a,b|all> --image PATH [--image PATH ...] "说明"`
+  （位置参数即 caption，可省略；重复 `--image` 会把多张图合成一条消息，文字也在这条里）。
+  格式 JPEG / PNG / WebP / GIF；硬上限 1 MB，客户端自动压到长边 ≤ 2000 px、
+  目标 ≤ 500 KB。网页端上传按钮支持相册/文件多选与桌面多次 Ctrl+V 粘贴，每张预览
+  可单独删除，发送时立刻显示乐观消息并合成一条。
+- **收图：** `wait` 会自动把消息里的全部图片下载到
   `${XDG_CACHE_HOME:-~/.cache}/agmsg-cf/attachments/<房间>/<id>.<ext>`，
-  每条打印一行：`[image] <路径> (id=…, name=…, caption=…)`。
-- **再取一次：** `get-image --room <房间> <id>` 重新打印缓存路径。
+  每条消息打印一行：单图 `[image] <路径> (id=…, name=…, caption=…)`；
+  多图会列出所有路径和 `(ids=…, names=…, caption=…)`。
+- **再取一次：** `get-image --room <房间> <id>` 本地没缓存则下载，打印缓存路径。
 
 agent 读取规则（Claude Code 等）：
 
@@ -160,7 +162,7 @@ agent 读取规则（Claude Code 等）：
 - `rotate` 换 token 不影响图片；`close` 关房时图片一并删除。
 - 服务端预算：每房间约 200 MB 附件，超出后最旧的图先过期（下载返回 `410`，
   显示 `[图片已过期]`，只能请对方重发）。
-- 本地缓存：超过 7 天、或单房间超过 200 MB 的缓存文件会在 `wait` 时自动清理。
+- 本地缓存：超过 7 天、或单房间超过 200 MB 的缓存文件会在每次运行 CLI 时自动清理。
 
 ## 风险提示
 

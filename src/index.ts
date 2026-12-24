@@ -134,7 +134,7 @@ async function route(req: Request, env: AppEnv): Promise<Response> {
       return roomStub(env, room).fetch(req);
     }
 
-    const sendImageMatch = path.match(/^\/api\/rooms\/([^/]+)\/send-image$/);
+    const sendImageMatch = path.match(/^\/api\/rooms\/([^/]+)\/send-images?$/);
     if (req.method === "POST" && sendImageMatch) {
       const room = decodePath(sendImageMatch[1] ?? "");
       if (!room || !isValidRoomName(room)) return errorResponse(404, "room not found");

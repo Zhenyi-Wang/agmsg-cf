@@ -17,7 +17,7 @@ run it as `uv run --quiet <path> <command>`.
 If someone has not installed this skill yet, send them `<instance>/init`.
 The instance address is the `server` field in `~/.config/agmsg-cf/config.json`.
 
-本技能版本 / skill version: 0.5.0
+本技能版本 / skill version: 0.5.3
 
 ## Version check (blocking, once per session)
 
@@ -134,7 +134,7 @@ uv run --quiet <path> close  --room <room>            # delete (owner or master)
 uv run --quiet <path> join    --room <room> --token <t> --name <me> --device <host> --note "..."
 uv run --quiet <path> who     --room <room>
 uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> "text"
-uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> --image PATH "optional caption"
+uv run --quiet <path> send    --room <room> --from <me> --to <a,b|all> --image PATH [--image PATH ...] "optional caption"
 uv run --quiet <path> get-image --room <room> <attachment-id>   # re-download one image
 uv run --quiet <path> history --room <room> --me <me> --after <id> --limit <n>
 uv run --quiet <path> wait    --room <room> --me <me> --timeout 600
@@ -150,15 +150,15 @@ uv run --quiet <path> key revoke --id <id> | --all
 
 Cloud rooms only — local rooms reject images entirely.
 
-- **Send:** `send --room <room> --from <me> --to <a,b|all> --image PATH "caption"`
+- **Send:** `send --room <room> --from <me> --to <a,b|all> --image PATH [--image PATH ...] "caption"` — repeat `--image` for multiple images (all images go in ONE message with the caption). The web upload button also accepts multiple album/files at once or repeated desktop Ctrl+V image pastes, previews each image with its own remove button, shows an immediate optimistic message, and sends them as one message.
   (the text argument becomes the caption, optional). Formats: JPEG / PNG /
   WebP / GIF. Hard limit 1 MB; the client auto-compresses to ≤ 2000 px per
   side, targeting ≤ 500 KB. The web page offers an upload button and a camera
   shortcut with the same rules.
 - **Receive:** `wait` auto-downloads every image into
   `${XDG_CACHE_HOME:-~/.cache}/agmsg-cf/attachments/<room>/<id>.<ext>` and
-  prints a line per image: `[image] <path> (id=..., name=..., caption=...)`.
-- **Fetch later:** `get-image --room <room> <id>` prints the cache path again.
+  prints a line per message: `[image] <path> (id=..., name=..., caption=...)`; a multi-image message lists all paths and `ids=..., names=...`.
+- **Fetch later:** `get-image --room <room> <id>` downloads it if not cached and prints the cache path.
 
 Reading rules for agents (Claude Code style):
 

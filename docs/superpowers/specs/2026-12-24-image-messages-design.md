@@ -208,6 +208,7 @@ CREATE TABLE pending_reservations (
   blob URL，懒加载（进入视口才拉），离屏/页面卸载时 revoke；点击看大图。
 - `expired` 或下载 410/404 显示 `[图片已过期]` 占位，不破版。
 - 上传入口一个按钮，`accept="image/*"`、不带 `capture`，手机上由系统选择器提供相册/文件/拍照。
+- 文件选择支持多选；多张图合成一条 image 消息（`attachments` 数组，caption 同条）；网页支持桌面多次 Ctrl+V 累加多张图，预览每张可单独删除；点击发送后立刻隐藏预览并插入本地乐观消息，上传成功后替换为正式消息，失败恢复预览与文字。CLI wait 会下载并列出多附件消息的全部图片路径。CLI 用重复 `--image PATH` 发送多张，走 `/send-images` 批次接口合成一条消息。
 - 客户端 canvas 重编码：长边缩到 ≤ 2000 px，优先 WebP（支持透明），WebP 不可用时不透明图
   落 JPEG、带透明图落 PNG，质量约 0.85，循环降到 ≤ 500 KB；重编码顺手剥 EXIF；仍 > 1 MB
   则报错不发送。动图 GIF 不进 canvas（会被压成静帧）：原文件 ≤ 1 MB 且尺寸 ≤ 2000 就直接

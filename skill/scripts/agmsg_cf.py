@@ -803,47 +803,72 @@ def download_image(server: str, room: str, token: str, attachment: dict) -> Path
     return path
 
 
+def _msg_attachments(m: dict) -> list[dict]:
+    atts = m.get("attachments")
+    if isinstance(atts, list) and atts:
+        return [a for a in atts if isinstance(a, dict)]
+    att = m.get("attachment")
+    return [att] if isinstance(att, dict) else []
+
+
 def _decorate_history_image(room: str, m: dict) -> None:
-    """history: report an already-cached path or a marker, never download."""
+    """history: report already-cached paths or markers, never download."""
     if m.get("kind") != "image":
         return
-    att = m.get("attachment") or {}
-    cached = _cached_attachment_path(room, att.get("id") or "")
-    if cached is not None:
-        m["_image"] = str(cached)
-    elif att.get("expired"):
-        m["_image"] = IMAGE_EXPIRED_LABEL
-    else:
-        m["_image"] = "-"
+    labels: list[str] = []
+    for att in _msg_attachments(m):
+        cached = _cached_attachment_path(room, att.get("id") or "")
+        if cached is not None:
+            labels.append(str(cached))
+        elif att.get("expired"):
+            labels.append(IMAGE_EXPIRED_LABEL)
+        else:
+            labels.append("-")
+    m["_images"] = labels
+    m["_image"] = labels[0] if labels else "-"
 
 
 def _decorate_wait_image(server: str, room: str, token: str, m: dict) -> None:
-    """wait: auto-download images; expired/failed labels keep the id visible."""
+    """wait: auto-download every image; expired/failed labels keep ids visible."""
     if m.get("kind") != "image":
         return
-    att = m.get("attachment") or {}
-    if att.get("expired"):
-        m["_image"] = IMAGE_EXPIRED_LABEL
-        return
-    try:
-        m["_image"] = str(download_image(server, room, token, att))
-    except AttachmentExpired:
-        m["_image"] = IMAGE_EXPIRED_LABEL
-    except (AttachmentDownloadError, ValueError):
-        # 非法 id/room 也按下载失败处理：不中断 wait，保留 id 供 get-image 重试
-        m["_image"] = IMAGE_FAILED_LABEL
+    labels: list[str] = []
+    for att in _msg_attachments(m):
+        if att.get("expired"):
+            labels.append(IMAGE_EXPIRED_LABEL)
+            continue
+        try:
+            labels.append(str(download_image(server, room, token, att)))
+        except AttachmentExpired:
+            labels.append(IMAGE_EXPIRED_LABEL)
+        except (AttachmentDownloadError, ValueError):
+            # 非法 id/room 也按下载失败处理：不中断 wait，保留 id 供 get-image 重试
+            labels.append(IMAGE_FAILED_LABEL)
+    m["_images"] = labels
+    m["_image"] = labels[0] if labels else "-"
 
 
 def fmt_msg(m: dict) -> str:
     ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["ts"] / 1000))
     if m.get("kind") == "image":
-        att = m.get("attachment") or {}
-        label = m.get("_image")
-        if label is None:
-            label = IMAGE_EXPIRED_LABEL if att.get("expired") else "-"
+        atts = _msg_attachments(m)
+        att = atts[0] if atts else {}
+        labels = m.get("_images")
+        if not isinstance(labels, list) or not labels:
+            label = m.get("_image")
+            if label is None:
+                label = IMAGE_EXPIRED_LABEL if att.get("expired") else "-"
+            labels = [label]
+        if len(atts) <= 1:
+            return (
+                f"[{ts}] {m['from']} -> {m['to']}: [image] {labels[0]} "
+                f"(id={att.get('id', '-')}, name={att.get('name', 'image')}, caption={m.get('text', '')})"
+            )
+        ids = ",".join(str(a.get("id", "-")) for a in atts)
+        names = ",".join(str(a.get("name", "image")) for a in atts)
         return (
-            f"[{ts}] {m['from']} -> {m['to']}: [image] {label} "
-            f"(id={att.get('id', '-')}, name={att.get('name', 'image')}, caption={m.get('text', '')})"
+            f"[{ts}] {m['from']} -> {m['to']}: [image] {', '.join(labels)} "
+            f"(ids={ids}, names={names}, caption={m.get('text', '')})"
         )
     return f"[{ts}] {m['from']} -> {m['to']}: {m['text']}"
 
@@ -1129,32 +1154,60 @@ def cmd_send(args: argparse.Namespace) -> int:
         if is_local_key(args.room):
             sys.exit("本地房间不支持图片")
         token = need_token(cfg, args.room, args.token)
-        img = Path(args.image).expanduser()
-        if not img.is_file():
-            sys.exit(f"image not found: {args.image}")
+        imgs = [Path(x).expanduser() for x in args.image]
+        for raw, img in zip(args.image, imgs):
+            if not raw or not img.is_file():
+                sys.exit(f"image not found: {raw}")
         # 带 --image 时位置参数只当 caption，绝不读 stdin；caption 先于压缩校验
         caption = (args.message or "").strip()
         if len(caption.encode("utf-8")) > MAX_IMAGE_CAPTION_BYTES:
             sys.exit(f"caption too large ({MAX_IMAGE_CAPTION_BYTES} bytes max)")
-        data, _mime, width, height = normalize_image(img)
-        meta = {
-            "from": args.sender,
-            "to": args.to,  # 原样字符串，服务端自己拆
-            "name": img.name,
-            "width": width,
-            "height": height,
-            "caption": caption,
-        }
+        if len(imgs) == 1:
+            img = imgs[0]
+            data, _mime, width, height = normalize_image(img)
+            meta = {
+                "from": args.sender,
+                "to": args.to,  # 原样字符串，服务端自己拆
+                "name": img.name,
+                "width": width,
+                "height": height,
+                "caption": caption,
+            }
+            res = api_raw(
+                cfg["server"],
+                f"/api/rooms/{args.room}/send-image",
+                method="POST",
+                token=token,
+                data=data,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-Agmsg-Meta": encode_image_meta(meta),
+                },
+            )
+            ids = ", ".join(str(m["id"]) for m in res["messages"])
+            print(f"sent to {args.to} (id {ids})")
+            return 0
+        batch = []
+        for img in imgs:
+            data, _mime, width, height = normalize_image(img)
+            batch.append(
+                {
+                    "name": img.name,
+                    "width": width,
+                    "height": height,
+                    "data": base64.b64encode(data).decode("ascii"),
+                }
+            )
+        payload = json.dumps(
+            {"from": args.sender, "to": args.to, "text": caption, "images": batch}
+        ).encode("utf-8")
         res = api_raw(
             cfg["server"],
-            f"/api/rooms/{args.room}/send-image",
+            f"/api/rooms/{args.room}/send-images",
             method="POST",
             token=token,
-            data=data,
-            headers={
-                "Content-Type": "application/octet-stream",
-                "X-Agmsg-Meta": encode_image_meta(meta),
-            },
+            data=payload,
+            headers={"Content-Type": "application/json"},
         )
         ids = ", ".join(str(m["id"]) for m in res["messages"])
         print(f"sent to {args.to} (id {ids})")
@@ -1464,7 +1517,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--from", dest="sender", required=True)
     q.add_argument("--to", required=True)
     q.add_argument("--token", default=None)
-    q.add_argument("--image", default=None, metavar="PATH", help="send an image file (JPEG/PNG/WebP/GIF, auto-compressed; message becomes the caption)")
+    q.add_argument("--image", action="append", default=None, metavar="PATH", help="send an image file (repeat --image for multiple; JPEG/PNG/WebP/GIF, auto-compressed; message becomes the first caption)")
     q.add_argument("message", nargs="?", default="")
     q.set_defaults(func=cmd_send)
 

@@ -346,7 +346,10 @@ class TestSendImage(unittest.TestCase):
             }
         ).encode()
         url, stop = start_stub(
-            {("POST", "/api/rooms/demo/send-image"): (201, resp, {"Content-Type": "application/json"})}
+            {
+                ("POST", "/api/rooms/demo/send-image"): (201, resp, {"Content-Type": "application/json"}),
+                ("POST", "/api/rooms/demo/send-images"): (201, resp, {"Content-Type": "application/json"}),
+            }
         )
         self.url = url
         self.addCleanup(stop)
@@ -399,6 +402,33 @@ class TestSendImage(unittest.TestCase):
         self.assertEqual(rc, 0)
         meta = decode_meta(RECEIVED[-1][2]["x-agmsg-meta"])
         self.assertEqual(meta["caption"], "")
+
+    def test_send_multiple_images_in_order_first_caption_only(self):
+        second = self.tmp / "second.png"
+        second.write_bytes(PNG)
+        seen = []
+        with unittest.mock.patch.object(
+            agmsg_cf, "normalize_image", lambda p: seen.append(p.name) or (PNG, "image/png", 1, 1)
+        ):
+            args = agmsg_cf.build_parser().parse_args(
+                ["send", "--room", "demo", "--from", "cc", "--to", "all",
+                 "--image", str(self.png), "--image", str(second), "两张"]
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = args.func(args)
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, ["shot.png", "second.png"])
+        self.assertEqual(len(RECEIVED), 1)
+        method, path, headers, body = RECEIVED[0]
+        self.assertEqual((method, path), ("POST", "/api/rooms/demo/send-images"))
+        self.assertEqual(headers.get("authorization"), "Bearer rt_1")
+        payload = json.loads(body)
+        self.assertEqual(payload["from"], "cc")
+        self.assertEqual(payload["to"], "all")
+        self.assertEqual(payload["text"], "两张")
+        self.assertEqual([im["name"] for im in payload["images"]], ["shot.png", "second.png"])
+        self.assertEqual(base64.b64decode(payload["images"][0]["data"]), PNG)
 
     def test_send_image_empty_path_rejected(self):
         with unittest.mock.patch.object(agmsg_cf, "normalize_image",
@@ -857,6 +887,26 @@ class TestMainWiring(unittest.TestCase):
                 rc = agmsg_cf.main()
         self.assertNotEqual(rc, 0)
         self.assertIn("boom", err2.getvalue())
+
+
+
+class TestMultiAttachmentsDisplay(unittest.TestCase):
+    def test_fmt_msg_multi_and_history_markers(self):
+        m = {
+            "id": 9, "from": "alice", "to": "all", "ts": 1735000000000,
+            "kind": "image", "text": "两张",
+            "attachments": [
+                {"id": ID_A, "name": "a.png", "expired": False},
+                {"id": ID_B, "name": "b.png", "expired": True},
+            ],
+            "attachment": {"id": ID_A, "name": "a.png", "expired": False},
+        }
+        agmsg_cf._decorate_history_image("demo", m)
+        out = agmsg_cf.fmt_msg(m)
+        self.assertIn("ids=" + ID_A + "," + ID_B, out)
+        self.assertIn("names=a.png,b.png", out)
+        self.assertIn("caption=两张", out)
+        self.assertIn("-, [图片已过期]", out)
 
 
 if __name__ == "__main__":

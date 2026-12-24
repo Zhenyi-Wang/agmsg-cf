@@ -22,7 +22,7 @@ function assert(cond, msg) {
 }
 
 // Required HTML/JS markers from spec & brief.
-for (const marker of ['id="image-input"', 'accept="image/*"', "send-image", "X-Agmsg-Meta"]) {
+for (const marker of ['id="image-input"', 'accept="image/*"', 'multiple', "send-image", "X-Agmsg-Meta"]) {
   assert(rawHtml.includes(marker), `web/index.html missing required marker: ${marker}`);
 }
 assert(
@@ -46,6 +46,7 @@ const SHARED_TS = 1700000000000;
 
 const attachmentFetches = [];
 const sendImageCalls = [];
+const batchCalls = [];
 const getImageDataSizes = [];
 const revokedUrls = [];
 let nextSendImageDeferred = null;
@@ -191,6 +192,21 @@ const dom = new JSDOM(pageHtml, {
 
     window.fetch = async (url, init = {}) => {
       const u = String(url);
+      if (u.endsWith("/send-images")) {
+        const headers = init.headers || {};
+        const getH = (k) =>
+          typeof headers.get === "function"
+            ? headers.get(k) || headers.get(k.toLowerCase())
+            : headers[k] || headers[k.toLowerCase()];
+        batchCalls.push({
+          url: u,
+          method: init.method,
+          auth: getH("Authorization"),
+          contentType: getH("Content-Type"),
+          body: JSON.parse(init.body || "{}"),
+        });
+        return makeJsonResponse(201, { messages: [] });
+      }
       if (u.endsWith("/send-image")) {
         const headers = init.headers || {};
         const getH = (k) =>
@@ -508,6 +524,46 @@ await flush();
 assert(inputEl.value === "你好世界 🖼️", "caption must be restored on send-image error");
 assert(imagePreview.hidden === false, "preview must stay visible on send-image error");
 assert(sendBtn.disabled === false && imageBtn.disabled === false && imageRemove.disabled === false, "buttons must re-enable after error");
+
+// Ctrl+V paste accumulates multiple images, and each preview tile can be removed separately.
+imageRemove.click();
+const pasted1 = new dom.window.File([TINY_PNG], "pasted1.png", { type: "image/png" });
+const pasted2 = new dom.window.File([TINY_PNG], "pasted2.png", { type: "image/png" });
+const pasteEv = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+pasteEv.clipboardData = {
+  items: [
+    { kind: "file", type: "image/png", getAsFile: () => pasted1 },
+    { kind: "file", type: "image/png", getAsFile: () => pasted2 },
+  ],
+};
+doc.dispatchEvent(pasteEv);
+assert(pasteEv.defaultPrevented, "image paste should preventDefault");
+assert(imagePreview.hidden === false && imagePreview.querySelectorAll(".preview-item").length === 2, "paste should preview both images");
+imagePreview.querySelector(".preview-item .preview-remove").click();
+assert(imagePreview.querySelectorAll(".preview-item").length === 1 && imagePreview.textContent.includes("pasted2.png"), "per-image remove should delete only that image");
+imageRemove.click();
+
+// Multi-image: two selected files form one message; caption applies to the whole message.
+imageRemove.click();
+assert(imagePreview.hidden === true, "removing preview should clear selection");
+const multi1 = new dom.window.File([TINY_PNG], "one.png", { type: "image/png" });
+const multi2 = new dom.window.File([TINY_PNG], "two.png", { type: "image/png" });
+Object.defineProperty(imageInput, "files", { value: [multi1, multi2], configurable: true });
+imageInput.dispatchEvent(new dom.window.Event("change"));
+assert(imagePreview.hidden === false && imagePreview.querySelectorAll(".preview-item").length === 2 && imagePreview.textContent.includes("one.png") && imagePreview.textContent.includes("two.png"), "multi selection should preview every chosen image");
+inputEl.value = "两张图";
+sendBtn.click();
+assert(imagePreview.hidden === true, "preview must hide immediately after clicking send");
+const optimistic = doc.querySelector(".msg.optimistic");
+assert(optimistic && optimistic.querySelectorAll("img").length === 2, "optimistic multi-image bubble must appear immediately");
+assert(optimistic.textContent.includes("两张图"), "optimistic bubble should include caption");
+await flush(5);
+assert(batchCalls.length === 1, `expected one /send-images call, got ${batchCalls.length}`);
+assert(batchCalls[0].url === "/api/rooms/demo/send-images" && batchCalls[0].auth === `Bearer ${TOKEN}` && batchCalls[0].contentType === "application/json", "batch request headers/url wrong");
+assert(batchCalls[0].body.images.length === 2 && batchCalls[0].body.images[0].name === "one.png" && batchCalls[0].body.images[1].name === "two.png", "batch payload images wrong");
+assert(batchCalls[0].body.text === "两张图", "batch caption should be on the single message");
+assert(doc.querySelector(".msg.optimistic") === null, "optimistic bubble should be replaced after success");
+assert(imagePreview.hidden === true, "multi upload should keep preview hidden after success");
 
 wsInstance.onclose();
 assert(imageBtn.disabled === true, "#image-btn must be disabled on ws.onclose");

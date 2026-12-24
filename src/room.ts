@@ -11,8 +11,11 @@ import {
 } from "./auth";
 import {
   ImageApiError,
+  MAX_IMAGE_BATCH_BYTES,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_CAPTION_BYTES,
+  MAX_IMAGES_PER_MESSAGE,
+  decodeBase64Bytes,
   isValidAttachmentId,
   newAttachmentId,
   parseImageMeta,
@@ -39,21 +42,13 @@ type MsgRow = {
   ts: number;
   kind: string;
   attachment_id: string | null;
-  att_name: string | null;
-  att_mime: string | null;
-  att_size: number | null;
-  att_width: number | null;
-  att_height: number | null;
-  att_expired: number | null;
+  attachment_ids: string | null;
 };
 
 const MSG_SELECT = `
-  SELECT m.id, m.sender, m.target, m.text, m.ts, m.kind, m.attachment_id,
-         a.name AS att_name, a.mime AS att_mime, a.size AS att_size,
-         a.width AS att_width, a.height AS att_height,
-         (a.data IS NULL) AS att_expired
+  SELECT m.id, m.sender, m.target, m.text, m.ts, m.kind,
+         m.attachment_id, m.attachment_ids
   FROM messages m
-  LEFT JOIN attachments a ON a.id = m.attachment_id
 `;
 
 function decodeSegment(s: string): string | null {
@@ -115,7 +110,8 @@ export class Room extends DurableObject<AppEnv> {
           text          TEXT NOT NULL,
           ts            INTEGER NOT NULL,
           kind          TEXT NOT NULL DEFAULT 'text',
-          attachment_id TEXT
+          attachment_id TEXT,
+          attachment_ids TEXT
         );
         CREATE TABLE IF NOT EXISTS attachments (
           id      TEXT PRIMARY KEY,
@@ -145,30 +141,85 @@ export class Room extends DurableObject<AppEnv> {
     try {
       this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN attachment_id TEXT");
     } catch {}
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN attachment_ids TEXT");
+    } catch {}
+  }
+
+  private rowAttachmentIds(r: MsgRow): string[] {
+    if (r.attachment_ids) {
+      try {
+        const parsed = JSON.parse(r.attachment_ids) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === "string" && isValidAttachmentId(x));
+        }
+      } catch {}
+    }
+    return r.attachment_id && isValidAttachmentId(r.attachment_id) ? [r.attachment_id] : [];
+  }
+
+  private hydrateRows(rows: MsgRow[]): Msg[] {
+    const ids = new Set<string>();
+    for (const r of rows) for (const id of this.rowAttachmentIds(r)) ids.add(id);
+    const metas = new Map<string, AttachmentMeta>();
+    const list = [...ids];
+    for (let i = 0; i < list.length; i += 50) {
+      const chunk = list.slice(i, i + 50);
+      try {
+        const placeholders = chunk.map(() => "?").join(",");
+        const found = this.ctx.storage.sql
+          .exec<{
+            id: string;
+            name: string;
+            mime: string;
+            size: number;
+            width: number | null;
+            height: number | null;
+            expired: number;
+          }>(
+            `SELECT id, name, mime, size, width, height, (data IS NULL) AS expired
+             FROM attachments WHERE id IN (${placeholders})`,
+            ...chunk,
+          )
+          .toArray();
+        for (const a of found) {
+          metas.set(a.id, {
+            id: a.id,
+            name: a.name,
+            mime: a.mime as ImageMime,
+            size: a.size,
+            width: a.width,
+            height: a.height,
+            expired: a.expired === 1,
+          });
+        }
+      } catch {}
+    }
+    return rows.map((r) => {
+      const kind: MessageKind = r.kind === "image" ? "image" : "text";
+      const msg: Msg = {
+        id: r.id,
+        from: r.sender,
+        to: r.target,
+        text: r.text,
+        ts: r.ts,
+        kind,
+      };
+      if (kind === "image") {
+        const atts = this.rowAttachmentIds(r)
+          .map((id) => metas.get(id))
+          .filter((a): a is AttachmentMeta => Boolean(a));
+        if (atts.length) {
+          msg.attachments = atts;
+          msg.attachment = atts[0];
+        }
+      }
+      return msg;
+    });
   }
 
   private rowToMsg(r: MsgRow): Msg {
-    const kind: MessageKind = r.kind === "image" ? "image" : "text";
-    const msg: Msg = {
-      id: r.id,
-      from: r.sender,
-      to: r.target,
-      text: r.text,
-      ts: r.ts,
-      kind,
-    };
-    if (kind === "image" && r.attachment_id && r.att_mime) {
-      msg.attachment = {
-        id: r.attachment_id,
-        name: r.att_name ?? "image",
-        mime: r.att_mime as ImageMime,
-        size: r.att_size ?? 0,
-        width: r.att_width,
-        height: r.att_height,
-        expired: r.att_expired === 1,
-      };
-    }
-    return msg;
+    return this.hydrateRows([r])[0]!;
   }
 
   async reset(tokenHash: string): Promise<void> {
@@ -266,6 +317,16 @@ export class Room extends DurableObject<AppEnv> {
   }
 
   async sendImage(room: string, meta: ParsedImageMeta, data: ArrayBuffer): Promise<Msg[]> {
+    return this.sendImageBatch(room, meta, [
+      { name: meta.name, width: meta.width, height: meta.height, data },
+    ]);
+  }
+
+  async sendImageBatch(
+    room: string,
+    meta: ParsedImageMeta,
+    inputs: { name: string; width: number | null; height: number | null; data: ArrayBuffer }[],
+  ): Promise<Msg[]> {
     if (!isValidPeerName(meta.from)) throw new ImageApiError(400, "invalid sender name");
     const unique = meta.to.includes("all") ? ["all"] : [...new Set(meta.to)];
     if (unique.length === 0) throw new ImageApiError(400, "missing target");
@@ -276,26 +337,43 @@ export class Room extends DurableObject<AppEnv> {
     if (new TextEncoder().encode(trimmedCaption).length > MAX_IMAGE_CAPTION_BYTES) {
       throw new ImageApiError(400, "caption too large");
     }
-    const size = data.byteLength;
-    if (size === 0 || size > MAX_IMAGE_BYTES) {
-      throw new ImageApiError(413, size === 0 ? "empty image" : "image too large");
+    if (inputs.length === 0) throw new ImageApiError(400, "empty images");
+    if (inputs.length > MAX_IMAGES_PER_MESSAGE) {
+      throw new ImageApiError(413, `too many images (max ${MAX_IMAGES_PER_MESSAGE})`);
     }
-    const mime = sniffImageMime(data);
-    if (!mime) throw new ImageApiError(415, "unsupported image type");
-    const name = sanitizeFilename(meta.name, mime);
+    const prepared = inputs.map((inp) => {
+      const size = inp.data.byteLength;
+      if (size === 0 || size > MAX_IMAGE_BYTES) {
+        throw new ImageApiError(413, size === 0 ? "empty image" : "image too large");
+      }
+      const mime = sniffImageMime(inp.data);
+      if (!mime) throw new ImageApiError(415, "unsupported image type");
+      return {
+        data: inp.data,
+        size,
+        mime,
+        name: sanitizeFilename(inp.name, mime),
+        width: inp.width,
+        height: inp.height,
+      };
+    });
+    const totalSize = prepared.reduce((n, p) => n + p.size, 0);
+    if (totalSize > MAX_IMAGE_BATCH_BYTES) {
+      throw new ImageApiError(413, "images too large");
+    }
     const text = trimmedCaption || "[image]";
     const roomCap = this.roomAttachmentCap();
-    if (size > roomCap) throw new ImageApiError(507, "storage full");
+    if (totalSize > roomCap) throw new ImageApiError(507, "storage full");
 
     return this.withImageWriteLock(async () => {
       const snap = await this.usageSnapshot();
-      const excess = snap.bytes + size - roomCap;
+      const excess = snap.bytes + totalSize - roomCap;
       if (excess > 0) this.evictLocal(excess);
 
       const admin = this.env.ADMIN.get(this.env.ADMIN.idFromName("admin"));
       const reserveOnce = async (allowSelfEvict: boolean) => {
         for (let attempt = 0; attempt < 3; attempt++) {
-          const res = await admin.reserveAttachment(room, size, allowSelfEvict);
+          const res = await admin.reserveAttachment(room, totalSize, allowSelfEvict);
           if (res.ok) return res;
           if ("status" in res && res.status === 409) {
             if (attempt < 2) {
@@ -322,41 +400,46 @@ export class Room extends DurableObject<AppEnv> {
         }
       };
 
-      const id = newAttachmentId();
       const ts = Date.now();
-      const attMeta: AttachmentMeta = {
-        id,
-        name,
-        mime,
-        size,
-        width: meta.width,
-        height: meta.height,
+      const ids = prepared.map(() => newAttachmentId());
+      const attMetaList: AttachmentMeta[] = prepared.map((p, i) => ({
+        id: ids[i]!,
+        name: p.name,
+        mime: p.mime,
+        size: p.size,
+        width: p.width,
+        height: p.height,
         expired: false,
-      };
+      }));
+      const idsJson = JSON.stringify(ids);
 
       const insertAll = (): Msg[] =>
         this.ctx.storage.transactionSync(() => {
-          this.ctx.storage.sql.exec(
-            "INSERT INTO attachments (id, name, mime, size, width, height, data, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            id,
-            name,
-            mime,
-            size,
-            meta.width,
-            meta.height,
-            data,
-            ts,
-          );
+          for (let i = 0; i < prepared.length; i++) {
+            const p = prepared[i]!;
+            this.ctx.storage.sql.exec(
+              "INSERT INTO attachments (id, name, mime, size, width, height, data, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              ids[i]!,
+              p.name,
+              p.mime,
+              p.size,
+              p.width,
+              p.height,
+              p.data,
+              ts,
+            );
+          }
           const inserted: Msg[] = [];
           for (const target of unique) {
             const row = this.ctx.storage.sql
               .exec<{ id: number }>(
-                "INSERT INTO messages (sender, target, text, ts, kind, attachment_id) VALUES (?, ?, ?, ?, 'image', ?) RETURNING id",
+                "INSERT INTO messages (sender, target, text, ts, kind, attachment_id, attachment_ids) VALUES (?, ?, ?, ?, 'image', ?, ?) RETURNING id",
                 meta.from,
                 target,
                 text,
                 ts,
-                id,
+                ids[0]!,
+                idsJson,
               )
               .toArray()[0];
             if (!row) continue;
@@ -367,7 +450,8 @@ export class Room extends DurableObject<AppEnv> {
               text,
               ts,
               kind: "image",
-              attachment: attMeta,
+              attachment: attMetaList[0],
+              attachments: attMetaList,
             });
           }
           return inserted;
@@ -380,7 +464,7 @@ export class Room extends DurableObject<AppEnv> {
       } catch (err) {
         await admin.releaseReservation(room).catch(() => {});
         if (!isSqliteFull(err)) throw err;
-        this.evictLocal(size);
+        this.evictLocal(totalSize);
         await ensureReserved();
         try {
           out = insertAll();
@@ -479,7 +563,7 @@ export class Room extends DurableObject<AppEnv> {
         )
         .toArray();
     }
-    return rows.map((r) => this.rowToMsg(r));
+    return this.hydrateRows(rows);
   }
 
   async peers(): Promise<PeerView[]> {
@@ -550,6 +634,62 @@ export class Room extends DurableObject<AppEnv> {
     }
   }
 
+  private async handleSendImages(request: Request, room: string): Promise<Response> {
+    const token = tokenFromRequest(request);
+    if (!(await this.verify(token))) return errorResponse(401, "invalid room token");
+
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = await request.json();
+      if (parsed && typeof parsed === "object") body = parsed as Record<string, unknown>;
+    } catch {}
+    if (!body) return errorResponse(400, "invalid body");
+
+    const from = typeof body.from === "string" ? body.from.trim() : "";
+    const rawTo = Array.isArray(body.to) ? body.to : String(body.to ?? "").split(",");
+    const to = [...new Set(rawTo.map((v) => (typeof v === "string" ? v.trim() : "")).filter(Boolean))];
+    const caption = typeof body.text === "string" ? body.text : "";
+    const rawImages = Array.isArray(body.images) ? body.images : [];
+    if (rawImages.length === 0) return errorResponse(400, "empty images");
+    if (rawImages.length > MAX_IMAGES_PER_MESSAGE) {
+      return errorResponse(413, `too many images (max ${MAX_IMAGES_PER_MESSAGE})`);
+    }
+    const inputs: { name: string; width: number | null; height: number | null; data: ArrayBuffer }[] = [];
+    for (const item of rawImages) {
+      const obj = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+      if (!obj) return errorResponse(400, "invalid image item");
+      const bytes = decodeBase64Bytes(obj.data);
+      if (!bytes || bytes.byteLength === 0) return errorResponse(400, "invalid image data");
+      if (bytes.byteLength > MAX_IMAGE_BYTES) return errorResponse(413, "image too large");
+      const dim = (v: unknown): number | null =>
+        typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 20000 ? v : null;
+      const name = typeof obj.name === "string" ? obj.name : "";
+      const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      inputs.push({ name, width: dim(obj.width), height: dim(obj.height), data: ab });
+    }
+    const meta: ParsedImageMeta = {
+      from,
+      to,
+      name: inputs[0]?.name ?? "",
+      width: inputs[0]?.width ?? null,
+      height: inputs[0]?.height ?? null,
+      caption,
+    };
+    if (!isValidPeerName(from)) return errorResponse(400, "invalid sender name");
+    if (to.length === 0) return errorResponse(400, "missing target");
+    for (const t of to) if (t !== "all" && !isValidPeerName(t)) return errorResponse(400, `invalid target: ${t}`);
+    if (new TextEncoder().encode(caption.trim()).length > MAX_IMAGE_CAPTION_BYTES) {
+      return errorResponse(400, "caption too large");
+    }
+    try {
+      const messages = await this.sendImageBatch(room, meta, inputs);
+      return json({ messages }, 201);
+    } catch (err) {
+      if (err instanceof ImageApiError) return errorResponse(err.status, err.code);
+      throw err;
+    }
+  }
+
   private async handleGetAttachment(request: Request, id: string): Promise<Response> {
     const token = tokenFromRequest(request);
     if (!(await this.verify(token))) return errorResponse(401, "invalid room token");
@@ -588,6 +728,13 @@ export class Room extends DurableObject<AppEnv> {
       const room = decodeSegment(sendMatch[1] ?? "");
       if (!room) return errorResponse(400, "invalid room name");
       return this.handleSendImage(request, room);
+    }
+
+    const sendMultiMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/send-images$/);
+    if (request.method === "POST" && sendMultiMatch) {
+      const room = decodeSegment(sendMultiMatch[1] ?? "");
+      if (!room) return errorResponse(400, "invalid room name");
+      return this.handleSendImages(request, room);
     }
 
     const getMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/attachments\/([^/]+)$/);
@@ -686,8 +833,9 @@ export class Room extends DurableObject<AppEnv> {
         )
         .toArray();
       if (batch.length === 0) break;
-      for (const m of batch) {
-        ws.send(JSON.stringify({ type: "message", ...this.rowToMsg(m) }));
+      const hydrated = this.hydrateRows(batch);
+      for (const m of hydrated) {
+        ws.send(JSON.stringify({ type: "message", ...m }));
       }
       after = batch[batch.length - 1]?.id ?? after;
       if (batch.length < MAX_HISTORY_LIMIT) break;
@@ -796,8 +944,26 @@ export class Room extends DurableObject<AppEnv> {
       "DELETE FROM messages WHERE id IN (SELECT id FROM messages ORDER BY id LIMIT ?)",
       excess,
     );
-    this.ctx.storage.sql.exec(
-      "DELETE FROM attachments WHERE id NOT IN (SELECT attachment_id FROM messages WHERE attachment_id IS NOT NULL)",
-    );
+    const refs = new Set<string>();
+    const refRows = this.ctx.storage.sql
+      .exec<{ attachment_id: string | null; attachment_ids: string | null }>(
+        "SELECT attachment_id, attachment_ids FROM messages WHERE attachment_id IS NOT NULL OR attachment_ids IS NOT NULL",
+      )
+      .toArray();
+    for (const r of refRows) {
+      if (r.attachment_id) refs.add(r.attachment_id);
+      if (r.attachment_ids) {
+        try {
+          const parsed = JSON.parse(r.attachment_ids) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const id of parsed) if (typeof id === "string") refs.add(id);
+          }
+        } catch {}
+      }
+    }
+    const attRows = this.ctx.storage.sql.exec<{ id: string }>("SELECT id FROM attachments").toArray();
+    for (const a of attRows) {
+      if (!refs.has(a.id)) this.ctx.storage.sql.exec("DELETE FROM attachments WHERE id = ?", a.id);
+    }
   }
 }

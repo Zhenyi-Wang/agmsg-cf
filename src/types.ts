@@ -37,6 +37,7 @@ export interface Msg {
   ts: number;
   kind: MessageKind;
   attachment?: AttachmentMeta;
+  attachments?: AttachmentMeta[];
 }
 
 export interface KeyView {

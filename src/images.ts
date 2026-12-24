@@ -6,6 +6,8 @@ export type ImageMime = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 
 export const MAX_IMAGE_BYTES = 1_048_576;
 export const MAX_IMAGE_CAPTION_BYTES = 4_096;
+export const MAX_IMAGES_PER_MESSAGE = 9;
+export const MAX_IMAGE_BATCH_BYTES = 6 * 1024 * 1024;
 export const ATTACHMENT_ID_RE = /^[0-9a-f]{32}$/;
 
 export interface ParsedImageMeta {
@@ -159,5 +161,21 @@ export class ImageApiError extends Error {
   ) {
     super(code);
     this.name = "ImageApiError";
+  }
+}
+
+// Decode standard padded base64 image payload from the JSON batch endpoint.
+// 解码 /send-images JSON 里的标准 base64 图片数据。
+export function decodeBase64Bytes(input: unknown): Uint8Array | null {
+  if (typeof input !== "string") return null;
+  const cleaned = input.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) return null;
+  try {
+    const bin = atob(cleaned);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
   }
 }
