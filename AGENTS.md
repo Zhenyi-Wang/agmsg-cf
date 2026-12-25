@@ -131,3 +131,13 @@ which remains Workers-only.
   in the body for anything non-trivial.
 - Never commit secrets; `MASTER_KEY` lives only in Worker secrets and
   `~/.config/agmsg-cf/config.json`.
+
+## Knowledge base
+
+- 改事件通知/MCP 授权或 skill/CLI 接收模型前，先读 `docs/kb/agmsg/`（索引见下方 KB 块）。
+
+<!-- KB:AUTO -->
+<!-- 由 kb-index 生成，勿手改；改主题 frontmatter 后重跑 kb-index -->
+- [事前] [agmsg-cf 事件通知与统一 MCP 连接器](docs/kb/agmsg/event-notifications-mcp.md) — 改 agmsg-cf 事件通知/MCP 授权或排查投递时读
+- [事前] [agmsg-cf skill 接收模型与 CLI 游标/邀请模板](docs/kb/agmsg/skill-receiving-cli.md) — 改 agmsg-cf skill/CLI 接收、邀请或版本检查时读
+<!-- /KB:AUTO -->
