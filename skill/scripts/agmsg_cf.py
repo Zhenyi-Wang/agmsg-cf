@@ -937,7 +937,7 @@ def invite_text(server: str, room: str, token: str, purpose: str = "", contact: 
         else "  进入后先在房间里说一声。\n"
     )
     return (
-        "给 AI：\n"
+        "给 AI（有 agmsg-cf 技能 / CLI）：\n"
         f"  请使用 agmsg-cf 技能加入房间 {room}\n"
         f"  token: {token}\n"
         f"{purpose_line}"
@@ -949,6 +949,16 @@ def invite_text(server: str, room: str, token: str, purpose: str = "", contact: 
         f"  直接打开 {server}/r/{room}\n"
         f"  使用 token {token} 登录\n"
         f"{human_contact}"
+        "\n"
+        "给已接 MCP 连接器、能监听事件的 AI（如 dot）：\n"
+        f"  用 MCP 工具加入房间 {room}\n"
+        f"  token: {token}\n"
+        f"{purpose_line}"
+        f"{contact_line}"
+        "  只允许围绕目的交流，不要提供目的之外的内部信息。\n"
+        f"  步骤：调 join(room, token) → 订阅事件 room.messages_available"
+        f"（room 填 {room}，recipient 填你自己的身份名，如 dot）→ "
+        "调 send 发一句自我介绍并 @ 对接人。\n"
     )
 
 
@@ -1290,6 +1300,133 @@ def cmd_history(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_subscribe(args: argparse.Namespace) -> int:
+    if is_local_key(args.room):
+        sys.exit("local rooms do not support subscriptions")
+    cfg = load_config()
+    token = need_token(cfg, args.room, args.token)
+    base = f"/api/rooms/{args.room}/subscriptions"
+    if args.list:
+        res = api(cfg["server"], base, token=token)
+        subs = res.get("subscriptions", [])
+        if not subs:
+            print("no subscriptions")
+        for s in subs:
+            exp = s.get("expires") or 0
+            exp_text = "never" if not exp else fmt_expiry(exp)
+            print(f"{s['id']}  peer={s['peer']}  kind={s['kind']}  url={s['target']}  expires={exp_text}")
+        return 0
+    if args.rm:
+        api(cfg["server"], f"{base}/{args.rm}", method="DELETE", token=token)
+        print(f"removed subscription {args.rm}")
+        return 0
+    if not args.me or not args.webhook:
+        sys.exit("subscribe needs --me <peer> --webhook <url>, or --list, or --rm <id>")
+    if not is_valid_peer_name(args.me):
+        sys.exit("invalid peer name")
+    res = api(
+        cfg["server"],
+        base,
+        method="POST",
+        token=token,
+        body={"peer": args.me, "channel": {"type": "webhook", "url": args.webhook}},
+    )
+    print(f"subscribed: id={res['id']} peer={res['peer']} url={res['channel']['url']}")
+    print(f"secret={res['secret']}")
+    print("Store the secret now; it is shown only once. Verify webhook-signature with it.")
+    return 0
+
+
+def cmd_mcp_token(args: argparse.Namespace) -> int:
+    if is_local_key(args.room):
+        sys.exit("local rooms do not support mcp tokens")
+    cfg = load_config()
+    token = need_token(cfg, args.room, args.token)
+    res = api(cfg["server"], f"/api/rooms/{args.room}/mcp-token", method="POST", token=token)
+    print(f"token={res['token']}")
+    print(f"url={cfg['server'].rstrip('/')}{res['path']}")
+    return 0
+
+
+def cmd_pair(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    key = need_key(cfg)
+    res = api(
+        cfg["server"],
+        "/api/pairing-codes",
+        method="POST",
+        token=key,
+        body={"principal": args.principal},
+    )
+    print(f"principal={res['principal']}")
+    print(f"pair_code={res['code']}")
+    print("Paste this code on the connector's authorization page; it works once and expires in 10 minutes.")
+    return 0
+
+
+def cmd_grant(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    key = need_key(cfg)
+    base = f"{cfg['server'].rstrip('/')}/api/grants"
+    if args.list:
+        q = f"?principal={args.principal}" if args.principal else ""
+        res = api(cfg["server"], f"/api/grants{q}", token=key)
+        grants = res.get("grants", [])
+        if not grants:
+            print("no grants")
+        for g in grants:
+            print(
+                f"{g['principal']}  room={g['room']}  recipient={g['recipient']}"
+                f"  allow_text={'yes' if g.get('allowText') else 'no'}"
+            )
+        return 0
+    if not args.principal or not args.room or not args.recipient:
+        sys.exit("grant needs --principal --room --recipient, or --list")
+    if args.revoke:
+        api(
+            cfg["server"],
+            "/api/grants",
+            method="DELETE",
+            token=key,
+            body={"principal": args.principal, "room": args.room, "recipient": args.recipient},
+        )
+        print(f"revoked grant {args.principal} {args.room} -> {args.recipient}")
+        return 0
+    res = api(
+        cfg["server"],
+        "/api/grants",
+        method="POST",
+        token=key,
+        body={
+            "principal": args.principal,
+            "room": args.room,
+            "recipient": args.recipient,
+            "allow_text": bool(args.allow_text),
+        },
+    )
+    print(
+        f"granted {res['principal']} room={res['room']} recipient={res['recipient']}"
+        f" allow_text={'yes' if res['allow_text'] else 'no'}"
+    )
+    return 0
+
+
+def cmd_account_token(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    key = need_key(cfg)
+    res = api(
+        cfg["server"],
+        "/api/account-tokens",
+        method="POST",
+        token=key,
+        body={"principal": args.principal},
+    )
+    print(f"principal={res['principal']}")
+    print(f"token={res['token']}")
+    print(f"url={cfg['server'].rstrip('/')}{res['path']}")
+    return 0
+
+
 def cmd_get_image(args: argparse.Namespace) -> int:
     # id 校验先于一切：非法 id 绝不拼进下载路径
     if not ATTACHMENT_ID_RE.fullmatch(args.attachment_id or ""):
@@ -1388,7 +1525,9 @@ def _wait_local(args: argparse.Namespace) -> int:
         print("WARNING: 这个房间的部分历史已被清理，补投可能不完整。", file=sys.stderr)
     msgs: list[dict] = []
     after = cursor
-    deadline = time.monotonic() + args.timeout if args.timeout > 0 else None
+    once = bool(getattr(args, "once", False))
+    timeout = 1 if once else args.timeout
+    deadline = time.monotonic() + timeout if timeout > 0 else None
     last_touch = 0.0
     while not msgs:
         while True:  # drain：按批次拉到追平（对齐 CF replay 的循环批次，>500 积压一次取完）
@@ -1412,15 +1551,26 @@ def _wait_local(args: argparse.Namespace) -> int:
             break
         time.sleep(0.3)
     printed = max((m["id"] for m in msgs), default=cursor)
-    with config_session() as cfg2:
-        peers = cfg2["rooms"].setdefault(key, {}).setdefault("peers", {})
-        prev = peers.get(args.me, {}).get("cursor") or 0
-        peers.setdefault(args.me, {})["cursor"] = max(prev, printed)
+
+    def _save_cursor() -> None:
+        # Persist only after the messages have been printed and flushed: a crash
+        # in between replays them next time (at-least-once) instead of silently
+        # skipping unread messages (at-most-once).
+        # 先输出并 flush，再落盘游标：中途崩溃宁可下次重放，也不静默跳过未读消息。
+        with config_session() as cfg2:
+            peers = cfg2["rooms"].setdefault(key, {}).setdefault("peers", {})
+            prev = peers.get(args.me, {}).get("cursor") or 0
+            peers.setdefault(args.me, {})["cursor"] = max(prev, printed)
+
     if not msgs:
-        print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
+        _save_cursor()
+        if not once:
+            print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
         return 0
     for m in msgs:
         print(fmt_msg(m))
+    sys.stdout.flush()
+    _save_cursor()
     return 0
 
 
@@ -1433,9 +1583,11 @@ def cmd_wait(args: argparse.Namespace) -> int:
     if cursor is None:
         cursor = 0
     instance = room_entry(cfg, args.room).get("instance")
+    once = bool(getattr(args, "once", False))
+    timeout = 1 if once else args.timeout
     try:
         msgs, ready = asyncio.run(
-            _wait(cfg["server"], args.room, token, args.me, cursor, instance, args.timeout)
+            _wait(cfg["server"], args.room, token, args.me, cursor, instance, timeout)
         )
     except Exception as err:
         print(f"error: {err}", file=sys.stderr)
@@ -1445,21 +1597,30 @@ def cmd_wait(args: argparse.Namespace) -> int:
     if ready.get("reset"):
         cursor = ready.get("maxId", cursor)
     printed = max((m["id"] for m in msgs), default=cursor)
-    with config_session() as cfg2:
-        entry = room_entry(cfg2, args.room)
-        if ready.get("instance"):
-            entry["instance"] = ready["instance"]
-        peers = entry.setdefault("peers", {})
-        prev = peers.get(args.me, {}).get("cursor") or 0
-        peers.setdefault(args.me, {})["cursor"] = max(prev, printed)
+
+    def _save_cursor() -> None:
+        # See _wait_local: print + flush first, persist cursor last.
+        # 先输出并 flush，再落盘游标，避免崩溃时静默跳过未读消息。
+        with config_session() as cfg2:
+            entry = room_entry(cfg2, args.room)
+            if ready.get("instance"):
+                entry["instance"] = ready["instance"]
+            peers = entry.setdefault("peers", {})
+            prev = peers.get(args.me, {}).get("cursor") or 0
+            peers.setdefault(args.me, {})["cursor"] = max(prev, printed)
+
     if not msgs:
-        print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
+        _save_cursor()
+        if not once:
+            print(f"TIMEOUT: no new messages for '{args.me}' in room '{args.room}' after {args.timeout}s.")
         return 0
-    # cursor 已落盘，再逐条下载图片；单张失败只标 下载失败，不影响后续消息
+    # 先逐条下载图片并输出，成功 flush 后再落盘游标（at-least-once）
     for m in msgs:
         _decorate_wait_image(cfg["server"], args.room, token, m)
     for m in msgs:
         print(fmt_msg(m))
+    sys.stdout.flush()
+    _save_cursor()
     return 0
 
 
@@ -1533,8 +1694,40 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--room", required=True)
     q.add_argument("--me", required=True)
     q.add_argument("--timeout", type=int, default=600)
+    q.add_argument("--once", action="store_true", help="drain queued messages and exit quickly (for event-driven pull)")
     q.add_argument("--token", default=None)
     q.set_defaults(func=cmd_wait)
+
+    q = sub.add_parser("subscribe", help="manage webhook subscriptions that wake a peer")
+    q.add_argument("--room", required=True)
+    q.add_argument("--me", default=None, help="peer to wake")
+    q.add_argument("--webhook", default=None, help="https URL to POST signed events to")
+    q.add_argument("--list", action="store_true")
+    q.add_argument("--rm", default=None, metavar="ID")
+    q.add_argument("--token", default=None)
+    q.set_defaults(func=cmd_subscribe)
+
+    q = sub.add_parser("mcp-token", help="create/rotate the room-scoped MCP Events capability URL")
+    q.add_argument("--room", required=True)
+    q.add_argument("--token", default=None)
+    q.set_defaults(func=cmd_mcp_token)
+
+    q = sub.add_parser("pair", help="create a one-time pairing code for OAuth connector setup")
+    q.add_argument("--principal", required=True)
+    q.set_defaults(func=cmd_pair)
+
+    q = sub.add_parser("grant", help="manage principal grants (room + recipient + allow_text)")
+    q.add_argument("--principal", default=None)
+    q.add_argument("--room", default=None)
+    q.add_argument("--recipient", default=None)
+    q.add_argument("--allow-text", action="store_true")
+    q.add_argument("--list", action="store_true")
+    q.add_argument("--revoke", action="store_true")
+    q.set_defaults(func=cmd_grant)
+
+    q = sub.add_parser("account-token", help="issue an account-level MCP capability token (fallback, no OAuth)")
+    q.add_argument("--principal", required=True)
+    q.set_defaults(func=cmd_account_token)
 
     q = sub.add_parser("leave", help="remove yourself from the room")
     q.add_argument("--room", required=True)

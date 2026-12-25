@@ -703,6 +703,33 @@ class TestWaitImageBatch(unittest.TestCase):
         saved = json.loads((self.tmp / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["rooms"]["demo"]["peers"]["agy"]["cursor"], 5)
 
+    def test_output_failure_does_not_advance_cursor(self):
+        # Cursor must only be persisted after the messages were written out; if
+        # printing dies mid-way, the batch is replayed next time (at-least-once).
+        # 打印中途失败时不能推进游标，下次 wait 要能重放这批消息。
+        msgs = [{"id": 9, "from": "cc", "to": "agy", "text": "unseen", "ts": 1, "kind": "text"}]
+
+        async def fake_wait(server, room, token, name, cursor, instance, timeout):
+            return msgs, {"maxId": 9}
+
+        class BrokenOut:
+            def write(self, _s):
+                raise BrokenPipeError("stdout closed")
+
+            def flush(self):
+                raise BrokenPipeError("stdout closed")
+
+        with unittest.mock.patch.object(agmsg_cf, "_wait", fake_wait), \
+             unittest.mock.patch.object(agmsg_cf, "CONFIG_PATH", self.tmp / "config.json"), \
+             contextlib.redirect_stdout(BrokenOut()):
+            args = agmsg_cf.build_parser().parse_args(
+                ["wait", "--room", "demo", "--me", "agy", "--timeout", "2"]
+            )
+            with self.assertRaises(BrokenPipeError):
+                args.func(args)
+        saved = json.loads((self.tmp / "config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("agy", saved["rooms"]["demo"]["peers"])
+
 
 class TestCacheDirPermissions(unittest.TestCase):
     """Parent-dir chmod must only happen for the self-created agmsg-cf layer."""

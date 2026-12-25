@@ -400,5 +400,6 @@ printf '%s' "$TO" | grep -q "TIMEOUT" || fail "wait timeout message"
 echo "== local backend =="
 python3 tests/test_local_store.py
 python3 tests/test_local_cli.py
+python3 tests/test_invite_cli.py
 
 echo "SMOKE OK"
