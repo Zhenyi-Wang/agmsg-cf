@@ -24,9 +24,51 @@ import {
   type ImageMime,
   type ParsedImageMeta,
 } from "./images";
-import type { AppEnv, AttachmentMeta, MessageKind, Msg, PeerView } from "./types";
+import {
+  EVENT_NAME,
+  McpRpcError,
+  MAX_EVENT_BYTES,
+  MAX_SUBSCRIPTIONS_PER_PEER,
+  MAX_SUBSCRIPTIONS_PER_ROOM,
+  buildMcpEventPayload,
+  buildWebhookPayload,
+  collectRecipients,
+  eventDefinition,
+  generateWebhookSecret,
+  isValidWebhookSecret,
+  isValidWebhookUrl,
+  mcpSubscriptionId,
+  mergeMessageIds,
+  retryDelayMs,
+  signWebhook,
+  type EventAttachment,
+  type EventData,
+  type EventMessage,
+} from "./notify";
+import { APP_VERSION } from "./version";
+import type {
+  AppEnv,
+  AttachmentMeta,
+  MessageKind,
+  Msg,
+  PeerView,
+  SubscriptionKind,
+  SubscriptionView,
+} from "./types";
 
 const DEFAULT_ROOM_ATTACHMENT_CAP = 209_715_200; // 200 MiB
+
+const MCP_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const VERIFY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const ae = new TextEncoder().encode(a);
+  const be = new TextEncoder().encode(b);
+  if (ae.length !== be.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ae.length; i++) diff |= (ae[i] ?? 0) ^ (be[i] ?? 0);
+  return diff === 0;
+}
 
 interface Attachment {
   name: string;
@@ -129,6 +171,39 @@ export class Room extends DurableObject<AppEnv> {
         );
         CREATE INDEX IF NOT EXISTS messages_target ON messages (target, id);
         CREATE INDEX IF NOT EXISTS attachments_live ON attachments(created) WHERE data IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS subscriptions (
+          id           TEXT PRIMARY KEY,
+          peer         TEXT NOT NULL,
+          kind         TEXT NOT NULL DEFAULT 'webhook',
+          target       TEXT NOT NULL,
+          secret       TEXT NOT NULL,
+          created      INTEGER NOT NULL,
+          expires      INTEGER NOT NULL DEFAULT 0,
+          active       INTEGER NOT NULL DEFAULT 1,
+          include_text INTEGER NOT NULL DEFAULT 0,
+          principal    TEXT NOT NULL DEFAULT '',
+          last_success INTEGER,
+          last_error   TEXT
+        );
+        CREATE TABLE IF NOT EXISTS outbox (
+          event_id        TEXT PRIMARY KEY,
+          subscription_id TEXT NOT NULL,
+          peer            TEXT NOT NULL,
+          kind            TEXT NOT NULL,
+          highwater       INTEGER NOT NULL,
+          message_ids     TEXT NOT NULL,
+          count           INTEGER NOT NULL,
+          attempts        INTEGER NOT NULL DEFAULT 0,
+          inflight        INTEGER NOT NULL DEFAULT 0,
+          next_at         INTEGER NOT NULL,
+          created         INTEGER NOT NULL,
+          last_error      TEXT
+        );
+        CREATE TABLE IF NOT EXISTS callback_verified (
+          url_hash TEXT PRIMARY KEY,
+          at       INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS subscriptions_peer ON subscriptions (peer);
     `);
     // Rooms created before the device column existed / 早于 device 列的老房间补列
     try {
@@ -143,6 +218,12 @@ export class Room extends DurableObject<AppEnv> {
     } catch {}
     try {
       this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN attachment_ids TEXT");
+    } catch {}
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE subscriptions ADD COLUMN include_text INTEGER NOT NULL DEFAULT 0");
+    } catch {}
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE subscriptions ADD COLUMN principal TEXT NOT NULL DEFAULT ''");
     } catch {}
   }
 
@@ -313,6 +394,7 @@ export class Room extends DurableObject<AppEnv> {
       out.push({ id: row.id, from, to: target, text, ts, kind: "text" });
     }
     this.upsertSenderAndPush(from, ts, out);
+    this.queueNotifications(out);
     return out;
   }
 
@@ -482,6 +564,7 @@ export class Room extends DurableObject<AppEnv> {
         await admin.releaseReservation(room).catch(() => {});
       }
       this.upsertSenderAndPush(meta.from, ts, out);
+      this.queueNotifications(out);
       return out;
     });
   }
@@ -566,6 +649,28 @@ export class Room extends DurableObject<AppEnv> {
     return this.hydrateRows(rows);
   }
 
+  // Stateless pull for the pull tool: recipient-visible messages after `after`,
+  // never includes the recipient's own messages. Does not advance any cursor.
+  async mcpPull(
+    peer: string,
+    after: number,
+    limit: number,
+  ): Promise<{ messages: Msg[]; next_after: number; has_more: boolean }> {
+    const n = Math.min(Math.max(1, Math.floor(limit)), 200);
+    const rows = this.ctx.storage.sql
+      .exec<MsgRow>(
+        `${MSG_SELECT} WHERE m.id > ? AND m.sender != ? AND (m.target = ? OR m.target = 'all') ORDER BY m.id LIMIT ?`,
+        after,
+        peer,
+        peer,
+        n,
+      )
+      .toArray();
+    const messages = this.hydrateRows(rows);
+    const nextAfter = messages.length > 0 ? messages[messages.length - 1]!.id : after;
+    return { messages, next_after: nextAfter, has_more: rows.length === n };
+  }
+
   async peers(): Promise<PeerView[]> {
     return this.peerViews();
   }
@@ -573,6 +678,763 @@ export class Room extends DurableObject<AppEnv> {
   async leave(name: string): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM peers WHERE name = ?", name);
     this.broadcastPresence();
+  }
+
+  // ---- event subscriptions & outbox / 事件订阅与发件箱 ----
+
+  private allowLocalWebhooks(): boolean {
+    return this.env.NOTIFY_ALLOW_LOCAL_WEBHOOKS === "1";
+  }
+
+  private backoffOverride(): number[] | undefined {
+    const raw = this.env.NOTIFY_BACKOFF_MS;
+    if (!raw) return undefined;
+    const list = raw
+      .split(",")
+      .map((x) => Number(x.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    return list.length ? list : undefined;
+  }
+
+  private subscriptionViews(rows: {
+    id: string;
+    peer: string;
+    kind: string;
+    target: string;
+    created: number;
+    expires: number;
+    active: number;
+    include_text: number;
+    last_success: number | null;
+    last_error: string | null;
+  }[]): SubscriptionView[] {
+    return rows.map((r) => ({
+      id: r.id,
+      peer: r.peer,
+      kind: (r.kind === "mcp" ? "mcp" : "webhook") as SubscriptionKind,
+      target: r.target,
+      created: r.created,
+      expires: r.expires,
+      active: r.active === 1,
+      includeText: r.include_text === 1,
+      lastSuccess: r.last_success,
+      lastError: r.last_error,
+    }));
+  }
+
+  private subscriptionRow(id: string) {
+    return this.ctx.storage.sql
+      .exec<{
+        id: string;
+        peer: string;
+        kind: string;
+        target: string;
+        created: number;
+        expires: number;
+        active: number;
+        include_text: number;
+        last_success: number | null;
+        last_error: string | null;
+      }>(
+        "SELECT id, peer, kind, target, created, expires, active, include_text, last_success, last_error FROM subscriptions WHERE id = ?",
+        id,
+      )
+      .toArray()[0];
+  }
+
+  async listSubscriptions(): Promise<SubscriptionView[]> {
+    const rows = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        peer: string;
+        kind: string;
+        target: string;
+        created: number;
+        expires: number;
+        active: number;
+        include_text: number;
+        last_success: number | null;
+        last_error: string | null;
+      }>(
+        "SELECT id, peer, kind, target, created, expires, active, include_text, last_success, last_error FROM subscriptions WHERE active = 1 ORDER BY created, id",
+      )
+      .toArray();
+    return this.subscriptionViews(rows);
+  }
+
+  private canAddSubscription(peer: string, now: number): boolean {
+    const row = this.ctx.storage.sql
+      .exec<{ room_count: number | null; peer_count: number | null }>(
+        `SELECT SUM(1) AS room_count, SUM(CASE WHEN peer = ? THEN 1 ELSE 0 END) AS peer_count
+         FROM subscriptions WHERE active = 1 AND (expires = 0 OR expires > ?)`,
+        peer,
+        now,
+      )
+      .toArray()[0];
+    return (row?.room_count ?? 0) < MAX_SUBSCRIPTIONS_PER_ROOM && (row?.peer_count ?? 0) < MAX_SUBSCRIPTIONS_PER_PEER;
+  }
+
+  async createSubscription(
+    peer: string,
+    target: string,
+    includeText = false,
+  ): Promise<{ view: SubscriptionView; secret: string } | { error: "limit" }> {
+    const now = Date.now();
+    if (!this.canAddSubscription(peer, now)) return { error: "limit" };
+    const id = `sub_${newToken().slice(0, 16)}`;
+    const secret = generateWebhookSecret();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO subscriptions (id, peer, kind, target, secret, created, expires, active, include_text) VALUES (?, ?, 'webhook', ?, ?, ?, 0, 1, ?)",
+      id,
+      peer,
+      target,
+      secret,
+      now,
+      includeText ? 1 : 0,
+    );
+    const row = this.subscriptionRow(id);
+    return { view: this.subscriptionViews(row ? [row] : [])[0]!, secret };
+  }
+
+  async includeTextFor(id: string): Promise<boolean> {
+    const row = this.ctx.storage.sql
+      .exec<{ include_text: number }>("SELECT include_text FROM subscriptions WHERE id = ?", id)
+      .toArray()[0];
+    return row?.include_text === 1;
+  }
+
+  async deleteSubscription(id: string): Promise<boolean> {
+    const res = this.ctx.storage.sql.exec("DELETE FROM subscriptions WHERE id = ?", id);
+    this.ctx.storage.sql.exec("DELETE FROM outbox WHERE subscription_id = ?", id);
+    return res.rowsWritten > 0;
+  }
+
+  async rotateMcpToken(): Promise<string> {
+    const token = `mcp_${newToken()}`;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO meta (k, v) VALUES ('mcp_token_hash', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+      await sha256Hex(token),
+    );
+    return token;
+  }
+
+  private async verifyMcpToken(token: string): Promise<boolean> {
+    if (!token) return false;
+    try {
+      const row = this.ctx.storage.sql
+        .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'mcp_token_hash'")
+        .toArray()[0];
+      if (!row) return false;
+      return row.v === (await sha256Hex(token));
+    } catch {
+      return false;
+    }
+  }
+
+  // An event's payload is frozen once delivery starts. Merge new messages only
+  // into a row that has never been attempted; otherwise queue a fresh event.
+  // 事件一旦开始投递，payload 就冻结；新消息只并入尚未尝试过的待发行，否则排下一个事件。
+  private mergeOutbox(subscriptionId: string, peer: string, kind: string, ids: number[], now: number): void {
+    const existing = this.ctx.storage.sql
+      .exec<{ event_id: string; highwater: number; message_ids: string; count: number }>(
+        "SELECT event_id, highwater, message_ids, count FROM outbox WHERE subscription_id = ? AND attempts = 0 AND inflight = 0 ORDER BY rowid LIMIT 1",
+        subscriptionId,
+      )
+      .toArray()[0];
+    const incomingMax = Math.max(...ids);
+    if (existing) {
+      let oldIds: number[] = [];
+      try {
+        const parsed = JSON.parse(existing.message_ids) as unknown;
+        if (Array.isArray(parsed)) oldIds = parsed.filter((x): x is number => typeof x === "number");
+      } catch {}
+      this.ctx.storage.sql.exec(
+        "UPDATE outbox SET highwater = ?, message_ids = ?, count = ? WHERE event_id = ?",
+        Math.max(existing.highwater, incomingMax),
+        JSON.stringify(mergeMessageIds(oldIds, ids)),
+        existing.count + ids.length,
+        existing.event_id,
+      );
+      return;
+    }
+    const eventId = `evt_${newToken().slice(0, 32)}`;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO outbox (event_id, subscription_id, peer, kind, highwater, message_ids, count, attempts, inflight, next_at, created, last_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL)`,
+      eventId,
+      subscriptionId,
+      peer,
+      kind,
+      incomingMax,
+      JSON.stringify(mergeMessageIds([], ids)),
+      ids.length,
+      now,
+      now,
+    );
+  }
+
+  // Hydrate recipient-visible messages for an include_text event (no binary
+  // image data, only attachment metadata). Texts are untrusted data.
+  // 组装正文模式下目标身份可见的消息；图片只带元数据不带内容。
+  private eventMessagesFor(peer: string, ids: number[]): EventMessage[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.ctx.storage.sql
+      .exec<{
+        id: number;
+        sender: string;
+        target: string;
+        text: string;
+        ts: number;
+        kind: string;
+        attachment_ids: string | null;
+      }>(
+        `SELECT id, sender, target, text, ts, kind, attachment_ids FROM messages
+         WHERE id IN (${placeholders}) AND (target = ? OR target = 'all') AND sender != ?
+         ORDER BY id`,
+        ...ids,
+        peer,
+        peer,
+      )
+      .toArray();
+    const attIds = new Set<string>();
+    const parsedIds = new Map<number, string[]>();
+    for (const r of rows) {
+      if (r.kind !== "image" || !r.attachment_ids) continue;
+      try {
+        const parsed = JSON.parse(r.attachment_ids) as unknown;
+        if (Array.isArray(parsed)) {
+          const list = parsed.filter((x): x is string => typeof x === "string");
+          parsedIds.set(r.id, list);
+          for (const id of list) attIds.add(id);
+        }
+      } catch {}
+    }
+    const attMeta = new Map<string, EventAttachment>();
+    if (attIds.size > 0) {
+      const arr = [...attIds];
+      const found = this.ctx.storage.sql
+        .exec<{
+          id: string;
+          name: string;
+          mime: string;
+          size: number;
+          width: number | null;
+          height: number | null;
+        }>(
+          `SELECT id, name, mime, size, width, height FROM attachments WHERE id IN (${arr.map(() => "?").join(",")})`,
+          ...arr,
+        )
+        .toArray();
+      for (const a of found) attMeta.set(a.id, a);
+    }
+    return rows.map((r) => {
+      const m: EventMessage = {
+        id: r.id,
+        from: r.sender,
+        to: r.target,
+        ts: r.ts,
+        kind: r.kind === "image" ? "image" : "text",
+        text: r.text,
+      };
+      if (r.kind === "image") {
+        const atts = (parsedIds.get(r.id) ?? [])
+          .map((id) => attMeta.get(id))
+          .filter((a): a is EventAttachment => Boolean(a));
+        if (atts.length > 0) m.attachments = atts;
+      }
+      return m;
+    });
+  }
+
+  // Coalesces new messages into one pending outbox row per subscription and
+  // kicks off delivery. Never blocks the sender: the message row is committed.
+  // 新消息按订阅合并进 outbox 并在后台投递，不阻塞发送。
+  private queueNotifications(msgs: Msg[]): void {
+    if (msgs.length === 0) return;
+    let subs: { id: string; peer: string; kind: string }[];
+    try {
+      const now = Date.now();
+      subs = this.ctx.storage.sql
+        .exec<{ id: string; peer: string; kind: string }>(
+          "SELECT id, peer, kind FROM subscriptions WHERE active = 1 AND (expires = 0 OR expires > ?)",
+          now,
+        )
+        .toArray();
+    } catch {
+      return;
+    }
+    if (subs.length === 0) return;
+    const recipients = collectRecipients(msgs, subs.map((s) => s.peer));
+    if (recipients.size === 0) return;
+    const now = Date.now();
+    let touched = false;
+    for (const s of subs) {
+      const ids = recipients.get(s.peer);
+      if (!ids || ids.length === 0) continue;
+      this.mergeOutbox(s.id, s.peer, s.kind, ids, now);
+      touched = true;
+    }
+    if (touched) this.ctx.waitUntil(this.scheduleNotificationFlush(now));
+  }
+
+  private async scheduleNotificationFlush(now: number): Promise<void> {
+    try {
+      const cur = await this.ctx.storage.getAlarm();
+      const want = now + 1000;
+      if (cur === null || cur > want) await this.ctx.storage.setAlarm(want);
+    } catch {
+      /* alarm unsupported in some local shims; waitUntil below still flushes */
+    }
+    await this.flushOutbox();
+  }
+
+  async alarm(): Promise<void> {
+    await this.flushOutbox();
+  }
+
+  private notifyFlush: Promise<void> | null = null;
+
+  private flushOutbox(): Promise<void> {
+    if (!this.notifyFlush) {
+      this.notifyFlush = this.doFlushOutbox().finally(() => {
+        this.notifyFlush = null;
+      });
+    }
+    return this.notifyFlush;
+  }
+
+  private async doFlushOutbox(): Promise<void> {
+    const now = Date.now();
+    type OutRow = {
+      event_id: string;
+      subscription_id: string;
+      peer: string;
+      kind: string;
+      highwater: number;
+      message_ids: string;
+      count: number;
+      attempts: number;
+      inflight: number;
+      next_at: number;
+      created: number;
+      target: string | null;
+      secret: string | null;
+      active: number | null;
+      expires: number | null;
+      include_text: number | null;
+      principal: string | null;
+    };
+    let rows: OutRow[];
+    try {
+      // Per subscription only the oldest row may be delivered, so events keep
+      // their order. Payloads are frozen once attempts > 0 (or in flight).
+      // 每个订阅只投最老的一条，保证顺序；已开始投递的事件 payload 不再变化。
+      rows = this.ctx.storage.sql
+        .exec<OutRow>(
+          `SELECT o.event_id, o.subscription_id, o.peer, o.kind, o.highwater, o.message_ids,
+                  o.count, o.attempts, o.inflight, o.next_at, o.created,
+                  s.target AS target, s.secret AS secret, s.active AS active, s.expires AS expires,
+                  s.include_text AS include_text, s.principal AS principal
+           FROM outbox o LEFT JOIN subscriptions s ON s.id = o.subscription_id
+           WHERE o.next_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM outbox o2
+               WHERE o2.subscription_id = o.subscription_id AND o2.rowid < o.rowid
+             )
+           ORDER BY o.next_at, o.rowid
+           LIMIT 20`,
+          now,
+        )
+        .toArray();
+    } catch {
+      return;
+    }
+    for (const row of rows) {
+      if (!row.target || !row.secret || row.active !== 1 || ((row.expires ?? 0) > 0 && (row.expires ?? 0) <= now)) {
+        this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+        continue;
+      }
+      let ids: number[] = [];
+      try {
+        const parsed = JSON.parse(row.message_ids) as unknown;
+        if (Array.isArray(parsed)) ids = parsed.filter((x): x is number => typeof x === "number");
+      } catch {}
+      const ev: EventData = {
+        eventId: row.event_id,
+        room: this.ctx.id.name ?? "",
+        recipient: row.peer,
+        roomInstance: this.instanceId(),
+        highwater: row.highwater,
+        messageIds: ids,
+        count: row.count,
+        createdAt: row.created,
+      };
+      const isMcp = row.kind === "mcp";
+      const includeText = row.include_text === 1;
+      // Account-level subscriptions are re-authorized at delivery time so a
+      // revoked grant (or a downgraded allow_text) stops delivery immediately.
+      // 账号级订阅在投递时复查 grant：撤权或降级后立即停投。
+      if (isMcp && row.principal) {
+        let allowed = true;
+        try {
+          const admin = this.env.ADMIN.get(this.env.ADMIN.idFromName("admin"));
+          allowed = await admin.grantActive(row.principal, this.ctx.id.name ?? "", row.peer, includeText);
+        } catch {
+          this.ctx.storage.sql.exec("UPDATE outbox SET next_at = ? WHERE event_id = ?", Date.now() + 60_000, row.event_id);
+          continue;
+        }
+        if (!allowed) {
+          this.ctx.storage.sql.exec("DELETE FROM outbox WHERE subscription_id = ?", row.subscription_id);
+          this.ctx.storage.sql.exec(
+            "UPDATE subscriptions SET active = 0, last_error = ? WHERE id = ?",
+            "grant revoked",
+            row.subscription_id,
+          );
+          continue;
+        }
+      }
+      let messages: EventMessage[] | undefined;
+      let truncated = false;
+      if (includeText) {
+        messages = this.eventMessagesFor(row.peer, ids);
+        // Drop trailing messages until the payload fits the 256 KiB cap.
+        // 超出字节上限时从后往前裁，并标 truncated。
+        for (;;) {
+          const candidate = isMcp
+            ? buildMcpEventPayload(ev, messages, truncated)
+            : buildWebhookPayload(ev, messages, truncated);
+          if (new TextEncoder().encode(JSON.stringify(candidate)).length <= MAX_EVENT_BYTES || messages.length === 0) {
+            break;
+          }
+          messages = messages.slice(0, messages.length - 1);
+          truncated = true;
+        }
+      }
+      const payload = isMcp
+        ? buildMcpEventPayload(ev, messages, truncated)
+        : buildWebhookPayload(ev, messages, truncated);
+      const body = JSON.stringify(payload);
+      if (new TextEncoder().encode(body).length > MAX_EVENT_BYTES) {
+        this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+        this.ctx.storage.sql.exec(
+          "UPDATE subscriptions SET last_error = ? WHERE id = ?",
+          "event too large",
+          row.subscription_id,
+        );
+        continue;
+      }
+      // Claim the row before the network call: from here the payload/event_id
+      // is frozen, and new messages queue as a following event.
+      // 先认领再联网：此后 payload 冻结，新消息排下一个事件。
+      const attempts = row.attempts + 1;
+      const claim = this.ctx.storage.sql.exec(
+        "UPDATE outbox SET attempts = ?, inflight = 1, next_at = ? WHERE event_id = ? AND inflight = ?",
+        attempts,
+        now + 60_000,
+        row.event_id,
+        row.inflight,
+      );
+      if (claim.rowsWritten === 0) continue;
+
+      const tsSec = Math.floor(Date.now() / 1000);
+      let sig: string;
+      try {
+        sig = await signWebhook(row.secret, row.event_id, tsSec, body);
+      } catch {
+        this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+        this.ctx.storage.sql.exec(
+          "UPDATE subscriptions SET last_error = ? WHERE id = ?",
+          "invalid signing secret",
+          row.subscription_id,
+        );
+        continue;
+      }
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "user-agent": "agmsg-cf-notify/1",
+        "webhook-id": row.event_id,
+        "webhook-timestamp": String(tsSec),
+        "webhook-signature": sig,
+      };
+      if (isMcp) headers["x-mcp-subscription-id"] = row.subscription_id;
+
+      let status = 0;
+      let errMsg = "";
+      try {
+        const res = await fetch(row.target, {
+          method: "POST",
+          headers,
+          body,
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        });
+        status = res.status;
+        if (res.ok) {
+          this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+          this.ctx.storage.sql.exec(
+            "UPDATE subscriptions SET last_success = ?, last_error = NULL WHERE id = ?",
+            Date.now(),
+            row.subscription_id,
+          );
+          continue;
+        }
+        errMsg = `HTTP ${status}`;
+      } catch (err) {
+        errMsg = err instanceof Error ? err.message : String(err);
+      }
+
+      if (isMcp && (status === 410 || status === 413)) {
+        this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+        this.ctx.storage.sql.exec("UPDATE subscriptions SET last_error = ? WHERE id = ?", errMsg, row.subscription_id);
+        if (status === 410) {
+          this.ctx.storage.sql.exec("UPDATE subscriptions SET active = 0 WHERE id = ?", row.subscription_id);
+        }
+        continue;
+      }
+      const delay = retryDelayMs(isMcp ? "mcp" : "webhook", attempts, this.backoffOverride());
+      if (delay === null) {
+        this.ctx.storage.sql.exec("DELETE FROM outbox WHERE event_id = ?", row.event_id);
+        this.ctx.storage.sql.exec(
+          "UPDATE subscriptions SET last_error = ? WHERE id = ?",
+          errMsg.slice(0, 200),
+          row.subscription_id,
+        );
+      } else {
+        this.ctx.storage.sql.exec(
+          "UPDATE outbox SET inflight = 0, next_at = ?, last_error = ? WHERE event_id = ?",
+          Date.now() + delay,
+          errMsg.slice(0, 200),
+          row.event_id,
+        );
+      }
+    }
+    try {
+      const next = this.ctx.storage.sql
+        .exec<{ next_at: number | null }>("SELECT MIN(next_at) AS next_at FROM outbox")
+        .toArray()[0];
+      if (next && next.next_at !== null) {
+        await this.ctx.storage.setAlarm(Math.max(next.next_at, Date.now() + 1000));
+      } else {
+        await this.ctx.storage.deleteAlarm();
+      }
+    } catch {
+      /* alarm bookkeeping is best effort */
+    }
+  }
+
+  // ---- MCP Events endpoint (events-only, stateless HTTP) ----
+  // 零工具的 MCP 端点：只声明 events 能力，供 ChatGPT Dot 订阅房间事件。
+
+  async handleMcp(request: Request, token: string): Promise<Response> {
+    if (request.method !== "POST") return errorResponse(405, "method not allowed");
+    if (!(await this.verifyMcpToken(token))) return errorResponse(401, "invalid mcp token");
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = await request.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {}
+    if (!body) return errorResponse(400, "invalid json-rpc body");
+    const rpcId = body.id ?? null;
+    const method = typeof body.method === "string" ? body.method : "";
+    if (!method) return errorResponse(400, "missing method");
+    const proto = request.headers.get("mcp-protocol-version") ?? "";
+    const claimed = request.headers.get("mcp-method");
+    if ((proto === "2026-07-28" || claimed !== null) && claimed !== method) {
+      return this.mcpError(rpcId, -32020, "Mcp-Method header missing or mismatched");
+    }
+    const isNotification = body.id === undefined || body.id === null;
+    const params = (body.params && typeof body.params === "object" ? body.params : {}) as Record<string, unknown>;
+    try {
+      const result = await this.dispatchMcp(method, params);
+      if (isNotification) return new Response(null, { status: 202 });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpcId, result }), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      });
+    } catch (err) {
+      if (err instanceof McpRpcError) return this.mcpError(rpcId, err.code, err.message, err.data);
+      throw err;
+    }
+  }
+
+  private mcpError(id: unknown, code: number, message: string, data?: Record<string, unknown>): Response {
+    const error: Record<string, unknown> = { code, message };
+    if (data) error.data = data;
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error }), {
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  private async dispatchMcp(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const serverInfo = { name: "agmsg-cf", version: APP_VERSION };
+    switch (method) {
+      case "initialize": {
+        const pv = typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26";
+        return { protocolVersion: pv, capabilities: { tools: {}, events: {} }, serverInfo };
+      }
+      case "server/discover":
+        return {
+          resultType: "complete",
+          supportedVersions: ["2026-07-28"],
+          capabilities: { tools: {}, events: {} },
+          serverInfo,
+        };
+      case "ping":
+      case "notifications/initialized":
+        return {};
+      case "tools/list":
+        return { tools: [] };
+      case "events/list":
+        return { events: [eventDefinition(this.ctx.id.name ?? "")] };
+      case "events/subscribe":
+        return this.mcpSubscribe(params);
+      case "events/unsubscribe":
+        return this.mcpUnsubscribe(params);
+      default:
+        throw new McpRpcError(-32601, "method not found");
+    }
+  }
+
+  private async mcpSubscribe(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const name = typeof params.name === "string" ? params.name : "";
+    if (name !== EVENT_NAME) throw new McpRpcError(-32602, "unknown event");
+    const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<
+      string,
+      unknown
+    >;
+    for (const k of Object.keys(args)) {
+      if (k !== "recipient" && k !== "room" && k !== "include_text") {
+        throw new McpRpcError(-32602, `unknown argument: ${k}`);
+      }
+    }
+    const recipient = typeof args.recipient === "string" ? args.recipient.trim() : "";
+    const room = this.ctx.id.name ?? "";
+    if (!isValidPeerName(recipient)) throw new McpRpcError(-32602, "invalid recipient");
+    if (args.room !== undefined && args.room !== room) throw new McpRpcError(-32602, "room mismatch");
+    if (args.include_text !== undefined && typeof args.include_text !== "boolean") {
+      throw new McpRpcError(-32602, "include_text must be a boolean");
+    }
+    const includeText = args.include_text === true;
+    const delivery = (params.delivery && typeof params.delivery === "object" ? params.delivery : {}) as Record<
+      string,
+      unknown
+    >;
+    if (delivery.mode !== "webhook") throw new McpRpcError(-32602, "only webhook delivery is supported");
+    const url = typeof delivery.url === "string" ? delivery.url.trim() : "";
+    if (!isValidWebhookUrl(url, this.allowLocalWebhooks())) throw new McpRpcError(-32602, "invalid callback url");
+    const secret = typeof delivery.secret === "string" ? delivery.secret.trim() : "";
+    if (!isValidWebhookSecret(secret)) throw new McpRpcError(-32602, "invalid signing secret");
+
+    const stored = await this.subscribeMcp(`room:${room}`, recipient, url, secret, includeText);
+    return { id: stored.id, refreshBefore: stored.refreshBefore, cursor: null, truncated: false };
+  }
+
+  // Shared by the room-scoped endpoint (principal "room:<name>") and the
+  // account-level endpoint (OAuth principal). Verifies the callback and stores
+  // the subscription; the id is deterministic on principal + URL + args.
+  async subscribeMcp(
+    principal: string,
+    recipient: string,
+    url: string,
+    secret: string,
+    includeText: boolean,
+  ): Promise<{ id: string; refreshBefore: string }> {
+    const room = this.ctx.id.name ?? "";
+    const id = `sub_${(
+      await sha256Hex(mcpSubscriptionId(principal, url, EVENT_NAME, { recipient, room, include_text: includeText }))
+    ).slice(0, 24)}`;
+    const now = Date.now();
+    const existing = this.ctx.storage.sql
+      .exec<{ created: number }>("SELECT created FROM subscriptions WHERE id = ?", id)
+      .toArray()[0];
+    if (!existing && !this.canAddSubscription(recipient, now)) {
+      throw new McpRpcError(-32000, "too many subscriptions");
+    }
+    await this.verifyMcpCallback(id, url, secret, now);
+    const expires = now + MCP_SUBSCRIPTION_TTL_MS;
+    const accountPrincipal = principal.startsWith("room:") ? "" : principal;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO subscriptions (id, peer, kind, target, secret, created, expires, active, include_text, principal, last_success, last_error)
+       VALUES (?, ?, 'mcp', ?, ?, ?, ?, 1, ?, ?, NULL, NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         peer = excluded.peer, kind = 'mcp', target = excluded.target, secret = excluded.secret,
+         expires = excluded.expires, active = 1, include_text = excluded.include_text,
+         principal = excluded.principal, last_error = NULL`,
+      id,
+      recipient,
+      url,
+      secret,
+      existing?.created ?? now,
+      expires,
+      includeText ? 1 : 0,
+      accountPrincipal,
+    );
+    return { id, refreshBefore: new Date(expires).toISOString() };
+  }
+
+  private async verifyMcpCallback(subId: string, url: string, secret: string, now: number): Promise<void> {
+    const cacheKey = await sha256Hex(`${subId}|${url}`);
+    const cached = this.ctx.storage.sql
+      .exec<{ at: number }>("SELECT at FROM callback_verified WHERE url_hash = ?", cacheKey)
+      .toArray()[0];
+    if (cached && cached.at > now - VERIFY_CACHE_TTL_MS) return;
+    const challenge = `ch_${newToken().slice(0, 32)}`;
+    const webhookId = `msg_verification_${newToken().slice(0, 16)}`;
+    const body = JSON.stringify({ type: "verification", challenge });
+    const ts = Math.floor(Date.now() / 1000);
+    let sig: string;
+    try {
+      sig = await signWebhook(secret, webhookId, ts, body);
+    } catch {
+      throw new McpRpcError(-32015, "callback verification failed", { reason: "invalid_secret" });
+    }
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "agmsg-cf-notify/1",
+          "webhook-id": webhookId,
+          "webhook-timestamp": String(ts),
+          "webhook-signature": sig,
+          "x-mcp-subscription-id": subId,
+        },
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      throw new McpRpcError(-32015, "callback verification failed", { reason: "timeout" });
+    }
+    if (!res.ok) throw new McpRpcError(-32015, "callback verification failed", { reason: "http_error" });
+    let echo = "";
+    try {
+      const parsed = (await res.json()) as { challenge?: unknown };
+      if (typeof parsed.challenge === "string") echo = parsed.challenge;
+    } catch {}
+    if (!timingSafeStringEqual(echo, challenge)) {
+      throw new McpRpcError(-32015, "callback verification failed", { reason: "challenge_failed" });
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO callback_verified (url_hash, at) VALUES (?, ?) ON CONFLICT(url_hash) DO UPDATE SET at = excluded.at",
+      cacheKey,
+      now,
+    );
+  }
+
+  private async mcpUnsubscribe(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const id =
+      typeof params.id === "string"
+        ? params.id
+        : typeof params.subscriptionId === "string"
+          ? params.subscriptionId
+          : typeof params.subscription_id === "string"
+            ? params.subscription_id
+            : "";
+    if (!id) throw new McpRpcError(-32602, "missing subscription id");
+    await this.deleteSubscription(id);
+    return {};
   }
 
   async rotateToken(): Promise<string> {
@@ -600,6 +1462,11 @@ export class Room extends DurableObject<AppEnv> {
       } catch {
         /* already closed */
       }
+    }
+    try {
+      await this.ctx.storage.deleteAlarm();
+    } catch {
+      /* no alarm scheduled */
     }
     await this.ctx.storage.deleteAll();
   }
@@ -723,6 +1590,13 @@ export class Room extends DurableObject<AppEnv> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const mcpMatch = url.pathname.match(/^\/mcp\/([^/]+)\/([^/]+)$/);
+    if (mcpMatch) {
+      const room = decodeSegment(mcpMatch[1] ?? "");
+      const token = decodeSegment(mcpMatch[2] ?? "");
+      if (!room || !token) return errorResponse(400, "bad path");
+      return this.handleMcp(request, token);
+    }
     const sendMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/send-image$/);
     if (request.method === "POST" && sendMatch) {
       const room = decodeSegment(sendMatch[1] ?? "");

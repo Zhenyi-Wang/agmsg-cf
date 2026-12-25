@@ -20,7 +20,7 @@ cleanup() {
   [ -n "${DEV_PID:-}" ] && kill "$DEV_PID" 2>/dev/null || true
   [ -n "${DEV_PID:-}" ] && pkill -P "$DEV_PID" 2>/dev/null || true
   pkill -f "wrangler dev --port ${PORT}" 2>/dev/null || true
-  rm -f "$AGMSG_CF_CONFIG" /tmp/agmsg-img-* /tmp/agmsg-cap.json /tmp/agmsg-smoke.tar.gz
+  rm -f "$AGMSG_CF_CONFIG" /tmp/agmsg-img-* /tmp/agmsg-cap.json /tmp/agmsg-smoke.tar.gz /tmp/agmsg-smoke-tar-list.txt
 }
 trap cleanup EXIT
 
@@ -33,7 +33,9 @@ echo "== starting wrangler dev on :$PORT =="
 npx wrangler dev --port "$PORT" \
   --var MASTER_KEY:"$MASTER" \
   --var ATTACHMENT_ROOM_CAP_BYTES:600000 \
-  --var ATTACHMENT_GLOBAL_CAP_BYTES:900000 > "$LOG" 2>&1 &
+  --var ATTACHMENT_GLOBAL_CAP_BYTES:900000 \
+  --var NOTIFY_ALLOW_LOCAL_WEBHOOKS:1 \
+  --var NOTIFY_BACKOFF_MS:1000 > "$LOG" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 60); do
   grep -q 'Ready on' "$LOG" && break
@@ -333,6 +335,9 @@ curl -s "$BASE/api/rooms/img-p/history?me=p1" -H "Authorization: Bearer $TOK_P" 
 # 9. WebSocket image live + offline replay
 node tests/ws-image.test.mjs "$BASE" "$MASTER"
 
+echo "== event notifications =="
+node tests/notify-edge.test.mjs "$BASE" "$MASTER"
+
 # 10. Rotate token & close room
 TOK_R=$(create_room_token "img-r")
 ATT_R=$(curl -s -X POST "$BASE/api/rooms/img-r/send-image" -H "Authorization: Bearer $TOK_R" -H "X-Agmsg-Meta: $META_Q" --data-binary @/tmp/agmsg-img-500.jpg | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])')
@@ -361,9 +366,11 @@ curl -s "$BASE/init" | grep -q "install.tar.gz" || fail "init page missing insta
 curl -s "$BASE/init?room=smoke" | grep -q "Join room smoke" || fail "init page missing room step (en)"
 curl -s "$BASE/init?room=smoke&lang=zh" | grep -q "加入房间 smoke" || fail "init page missing room step (zh)"
 curl -s "$BASE/install.tar.gz" -o /tmp/agmsg-smoke.tar.gz || fail "tarball download"
-tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL.md" || fail "tarball missing SKILL.md"
-tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/SKILL-CN.md" || fail "tarball missing SKILL-CN.md"
-tar -tzf /tmp/agmsg-smoke.tar.gz | grep -q "agmsg-cf/scripts/agmsg_cf.py" || fail "tarball missing CLI"
+# List once: piping tar into `grep -q` trips pipefail via SIGPIPE when grep exits early.
+tar -tzf /tmp/agmsg-smoke.tar.gz > /tmp/agmsg-smoke-tar-list.txt
+grep -q "agmsg-cf/SKILL.md" /tmp/agmsg-smoke-tar-list.txt || fail "tarball missing SKILL.md"
+grep -q "agmsg-cf/SKILL-CN.md" /tmp/agmsg-smoke-tar-list.txt || fail "tarball missing SKILL-CN.md"
+grep -q "agmsg-cf/scripts/agmsg_cf.py" /tmp/agmsg-smoke-tar-list.txt || fail "tarball missing CLI"
 
 echo "== log hygiene =="
 if grep -q 'no such table' "$LOG"; then fail "uncaught SQL error in dev log"; fi

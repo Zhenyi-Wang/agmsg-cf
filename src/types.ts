@@ -8,6 +8,8 @@ export interface AppEnv extends Omit<Env, "ROOM" | "ADMIN"> {
   MASTER_KEY: string;
   ATTACHMENT_ROOM_CAP_BYTES?: string;
   ATTACHMENT_GLOBAL_CAP_BYTES?: string;
+  NOTIFY_ALLOW_LOCAL_WEBHOOKS?: string;
+  NOTIFY_BACKOFF_MS?: string;
 }
 
 export interface PeerView {
@@ -53,4 +55,19 @@ export interface RoomView {
   name: string;
   owner: string;
   created: number;
+}
+
+export type SubscriptionKind = "webhook" | "mcp";
+
+export interface SubscriptionView {
+  id: string;
+  peer: string;
+  kind: SubscriptionKind;
+  target: string;
+  created: number;
+  expires: number; // epoch ms, 0 = never
+  active: boolean;
+  includeText: boolean;
+  lastSuccess: number | null;
+  lastError: string | null;
 }
