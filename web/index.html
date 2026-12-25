@@ -58,6 +58,7 @@
   .msg { max-width: 72%; padding: 6px 11px; border-radius: 12px; background: var(--other); border: 1px solid var(--line); align-self: flex-start; }
   .msg.own { align-self: flex-end; background: var(--own); border-color: transparent; }
   .msg .meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .msg .meta .msg-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; opacity: .85; }
   .msg .text { white-space: normal; word-break: break-word; line-height: 1.42; }
   .msg.direct { border-left: 3px solid var(--accent); }
   .msg .text > :first-child { margin-top: 0; }
@@ -465,6 +466,14 @@
       badge.textContent = t("dm");
       meta.append(" ", badge, ` → ${targets.split(",").join(", ")}`);
     }
+    const ids = (el.dataset.ids || "").split(",").filter(Boolean);
+    if (ids.length) {
+      const idSpan = document.createElement("span");
+      idSpan.className = "msg-id";
+      idSpan.title = "消息 id";
+      idSpan.textContent = ` #${ids.join(", #")}`;
+      meta.append(idSpan);
+    }
   }
 
   function encodeMetaHeader(obj) {
@@ -791,6 +800,7 @@
     const isDirect = m.to !== "all";
     el.className = "msg" + (own ? " own" : "") + (isDirect ? " dm" : "");
     el.dataset.key = messageKey(m);
+    if (m.id !== undefined && m.id !== null) el.dataset.ids = String(m.id);
     if (isDirect) el.dataset.targets = m.to;
     const meta = document.createElement("div");
     meta.className = "meta";
@@ -869,6 +879,11 @@
       const targets = new Set((existing.dataset.targets || "").split(",").filter(Boolean));
       targets.add(m.to);
       existing.dataset.targets = [...targets].join(",");
+      if (m.id !== undefined && m.id !== null) {
+        const ids = new Set((existing.dataset.ids || "").split(",").filter(Boolean));
+        ids.add(String(m.id));
+        existing.dataset.ids = [...ids].join(",");
+      }
       updateMeta(existing, m);
       return null;
     }
