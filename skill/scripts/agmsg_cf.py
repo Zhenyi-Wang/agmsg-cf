@@ -18,6 +18,7 @@ import fcntl
 import http.client
 import io
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -443,6 +444,8 @@ def need_token(cfg: dict, room: str, explicit: str | None) -> str:
 
 MAX_IMAGE_BYTES = 1024 * 1024
 MAX_IMAGE_CAPTION_BYTES = 4096
+# 与服务端 MAX_FILE_BYTES（src/images.ts）一致：8 MB 十进制
+MAX_FILE_BYTES = 8_000_000
 ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CACHE_ROOM_MAX_BYTES = 200 * 1024 * 1024
 IMAGE_CACHE_TTL_S = 7 * 86400
@@ -451,6 +454,7 @@ IMAGE_MAX_DIM = 2000  # 与网页端 canvas 规则一致
 IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 
 IMAGE_EXPIRED_LABEL = "[图片已过期]"
+FILE_EXPIRED_LABEL = "[文件已过期]"
 IMAGE_FAILED_LABEL = "下载失败"
 
 
@@ -481,6 +485,29 @@ def attachment_cache_path(room: str, attachment_id: str, mime: str) -> Path:
     if ext is None:
         raise ValueError(f"unsupported mime: {mime!r}")
     return cache_root() / room / f"{attachment_id}.{ext}"
+
+
+def attachment_ext(mime: str) -> str:
+    """Extension for any attachment mime: known image map first, then mimetypes.
+
+    扩展名只用于展示/缓存后缀；落盘路径以附件 id 为准，mime 再怪也不会带出路径穿越。
+    """
+    ext = IMAGE_EXT.get(mime)
+    if ext:
+        return ext
+    guess = mimetypes.guess_extension(mime or "", strict=False)
+    if guess:
+        return guess.lstrip(".").lower() or "bin"
+    return "bin"
+
+
+def generic_cache_path(room: str, attachment_id: str, mime: str) -> Path:
+    """Cache path for non-image attachments (kind='file'). Same id/room guards."""
+    if not ATTACHMENT_ID_RE.fullmatch(attachment_id or ""):
+        raise ValueError(f"invalid attachment id: {attachment_id!r}")
+    if not ROOM_NAME_RE.fullmatch(room or ""):
+        raise ValueError(f"invalid room name: {room!r}")
+    return cache_root() / room / f"{attachment_id}.{attachment_ext(mime)}"
 
 
 def _cached_attachment_path(room: str, attachment_id: str) -> Path | None:
@@ -738,10 +765,10 @@ def api_raw(
 
 
 def download_image(server: str, room: str, token: str, attachment: dict) -> Path:
-    """Fetch one attachment into the cache and return its path (idempotent).
+    """Fetch one attachment (image or generic file) into the cache, idempotent.
 
-    扩展名按响应 Content-Type（未知则嗅探响应字节）定，不依赖 attachment.mime，
-    所以 get-image 只知道 id 也能落对文件。
+    扩展名按响应 Content-Type（图片另有魔数嗅探兜底）定，不依赖 attachment.mime，
+    所以 get-image/get-file 只知道 id 也能落对文件。
     """
     att_id = str(attachment.get("id") or "")
     if not ATTACHMENT_ID_RE.fullmatch(att_id):
@@ -768,10 +795,15 @@ def download_image(server: str, room: str, token: str, attachment: dict) -> Path
     except (OSError, http.client.HTTPException) as err:
         # IncompleteRead / 断流等按瞬时错误处理，保留 id 供 get-image 重试
         raise AttachmentDownloadError(f"download failed: {att_id} ({err})") from None
+    if not body:
+        raise AttachmentDownloadError(f"download failed: {att_id} (empty body)")
+    # 图片：ctype 或魔数任一命中 IMAGE_EXT 即按图片落盘；否则当通用文件，
+    # mime 服务端已钳成 token 格式，扩展名由 attachment_ext 映射（兜底 .bin）
     mime = ctype if ctype in IMAGE_EXT else sniff_image_mime(body)
-    if not body or mime is None:
-        raise AttachmentDownloadError(f"download failed: {att_id} (unknown image format)")
-    path = attachment_cache_path(room, att_id, mime)
+    if mime is not None:
+        path = attachment_cache_path(room, att_id, mime)
+    else:
+        path = generic_cache_path(room, att_id, ctype or "application/octet-stream")
     root = cache_root()
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -813,7 +845,7 @@ def _msg_attachments(m: dict) -> list[dict]:
 
 def _decorate_history_image(room: str, m: dict) -> None:
     """history: report already-cached paths or markers, never download."""
-    if m.get("kind") != "image":
+    if m.get("kind") not in ("image", "file"):
         return
     labels: list[str] = []
     for att in _msg_attachments(m):
@@ -821,7 +853,7 @@ def _decorate_history_image(room: str, m: dict) -> None:
         if cached is not None:
             labels.append(str(cached))
         elif att.get("expired"):
-            labels.append(IMAGE_EXPIRED_LABEL)
+            labels.append(FILE_EXPIRED_LABEL if m.get("kind") == "file" else IMAGE_EXPIRED_LABEL)
         else:
             labels.append("-")
     m["_images"] = labels
@@ -829,18 +861,19 @@ def _decorate_history_image(room: str, m: dict) -> None:
 
 
 def _decorate_wait_image(server: str, room: str, token: str, m: dict) -> None:
-    """wait: auto-download every image; expired/failed labels keep ids visible."""
-    if m.get("kind") != "image":
+    """wait: auto-download every image/file; expired/failed labels keep ids visible."""
+    if m.get("kind") not in ("image", "file"):
         return
     labels: list[str] = []
+    expired_label = FILE_EXPIRED_LABEL if m.get("kind") == "file" else IMAGE_EXPIRED_LABEL
     for att in _msg_attachments(m):
         if att.get("expired"):
-            labels.append(IMAGE_EXPIRED_LABEL)
+            labels.append(expired_label)
             continue
         try:
             labels.append(str(download_image(server, room, token, att)))
         except AttachmentExpired:
-            labels.append(IMAGE_EXPIRED_LABEL)
+            labels.append(expired_label)
         except (AttachmentDownloadError, ValueError):
             # 非法 id/room 也按下载失败处理：不中断 wait，保留 id 供 get-image 重试
             labels.append(IMAGE_FAILED_LABEL)
@@ -850,24 +883,32 @@ def _decorate_wait_image(server: str, room: str, token: str, m: dict) -> None:
 
 def fmt_msg(m: dict) -> str:
     ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["ts"] / 1000))
-    if m.get("kind") == "image":
+    kind = m.get("kind")
+    if kind in ("image", "file"):
         atts = _msg_attachments(m)
         att = atts[0] if atts else {}
+        tag = "[file]" if kind == "file" else "[image]"
         labels = m.get("_images")
         if not isinstance(labels, list) or not labels:
             label = m.get("_image")
             if label is None:
-                label = IMAGE_EXPIRED_LABEL if att.get("expired") else "-"
+                label = (FILE_EXPIRED_LABEL if kind == "file" else IMAGE_EXPIRED_LABEL) if att.get("expired") else "-"
             labels = [label]
         if len(atts) <= 1:
+            if kind == "file":
+                return (
+                    f"[{ts}] {m['from']} -> {m['to']}: [file] {labels[0]} "
+                    f"(id={att.get('id', '-')}, name={att.get('name', 'file')}, "
+                    f"size={att.get('size', '-')}, caption={m.get('text', '')})"
+                )
             return (
                 f"[{ts}] {m['from']} -> {m['to']}: [image] {labels[0]} "
                 f"(id={att.get('id', '-')}, name={att.get('name', 'image')}, caption={m.get('text', '')})"
             )
         ids = ",".join(str(a.get("id", "-")) for a in atts)
-        names = ",".join(str(a.get("name", "image")) for a in atts)
+        names = ",".join(str(a.get("name", "image" if kind == "image" else "file")) for a in atts)
         return (
-            f"[{ts}] {m['from']} -> {m['to']}: [image] {', '.join(labels)} "
+            f"[{ts}] {m['from']} -> {m['to']}: {tag} {', '.join(labels)} "
             f"(ids={ids}, names={names}, caption={m.get('text', '')})"
         )
     return f"[{ts}] {m['from']} -> {m['to']}: {m['text']}"
@@ -1159,6 +1200,53 @@ def cmd_who(args: argparse.Namespace) -> int:
 
 def cmd_send(args: argparse.Namespace) -> int:
     cfg = load_config()
+    if args.image is not None and args.file is not None:
+        sys.exit("--image and --file cannot be combined")
+    if args.file is not None:
+        # 文件命令同样先拦本地房间；--file "" 也算文件请求
+        if is_local_key(args.room):
+            sys.exit("本地房间不支持文件发送")
+        token = need_token(cfg, args.room, args.token)
+        files = [Path(x).expanduser() for x in args.file]
+        for raw, fp in zip(args.file, files):
+            if not raw or not fp.is_file():
+                sys.exit(f"file not found: {raw}")
+        # 带 --file 时位置参数只当 caption，绝不读 stdin；校验先于网络请求
+        caption = (args.message or "").strip()
+        if len(caption.encode("utf-8")) > MAX_IMAGE_CAPTION_BYTES:
+            sys.exit(f"caption too large ({MAX_IMAGE_CAPTION_BYTES} bytes max)")
+        # 先全部校验再发送：任何一个文件不合格都不发请求，避免发一半
+        for fp in files:
+            size = fp.stat().st_size
+            if size == 0:
+                sys.exit(f"empty file: {fp.name}")
+            if size > MAX_FILE_BYTES:
+                sys.exit(f"file too large: {fp.name} ({size} bytes > {MAX_FILE_BYTES} = 8 MB)")
+        # 一个文件一条消息，按参数顺序逐个发送
+        for fp in files:
+            mime = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+            data = fp.read_bytes()
+            meta = {
+                "from": args.sender,
+                "to": args.to,  # 原样字符串，服务端自己拆
+                "name": fp.name,
+                "mime": mime,
+                "caption": caption,
+            }
+            res = api_raw(
+                cfg["server"],
+                f"/api/rooms/{args.room}/send-file",
+                method="POST",
+                token=token,
+                data=data,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-Agmsg-Meta": encode_image_meta(meta),
+                },
+            )
+            ids = ", ".join(str(m["id"]) for m in res["messages"])
+            print(f"sent {fp.name} to {args.to} (id {ids})")
+        return 0
     if args.image is not None:
         # 图片命令一律先拦本地房间，再进任何 local/CF 逻辑；--image "" 也算图片请求
         if is_local_key(args.room):
@@ -1432,7 +1520,8 @@ def cmd_get_image(args: argparse.Namespace) -> int:
     if not ATTACHMENT_ID_RE.fullmatch(args.attachment_id or ""):
         sys.exit("invalid attachment id")
     if is_local_key(args.room):
-        sys.exit("本地房间不支持图片")
+        # get-file 与 get-image 共用实现，只按子命令区分文案
+        sys.exit("本地房间不支持文件" if getattr(args, "cmd", "") == "get-file" else "本地房间不支持图片")
     if not is_valid_room_name(args.room):
         sys.exit("invalid room name")
     cfg = load_config()
@@ -1673,12 +1762,13 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--token", default=None)
     q.set_defaults(func=cmd_who)
 
-    q = sub.add_parser("send", help="send a message (or an image with --image)")
+    q = sub.add_parser("send", help="send a message (or an image/file with --image/--file)")
     q.add_argument("--room", required=True)
     q.add_argument("--from", dest="sender", required=True)
     q.add_argument("--to", required=True)
     q.add_argument("--token", default=None)
-    q.add_argument("--image", action="append", default=None, metavar="PATH", help="send an image file (repeat --image for multiple; JPEG/PNG/WebP/GIF, auto-compressed; message becomes the first caption)")
+    q.add_argument("--image", action="append", default=None, metavar="PATH", help="send an image file (repeat --image for multiple; JPEG/PNG/WebP/GIF, auto-compressed; all images go in ONE message, message becomes the caption)")
+    q.add_argument("--file", action="append", default=None, metavar="PATH", help="send a generic file, <= 8 MB (repeat --file for multiple; each file becomes its OWN message; cannot combine with --image)")
     q.add_argument("message", nargs="?", default="")
     q.set_defaults(func=cmd_send)
 
@@ -1736,6 +1826,12 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=cmd_leave)
 
     q = sub.add_parser("get-image", help="download one attachment into the cache and print its path")
+    q.add_argument("--room", required=True)
+    q.add_argument("--token", default=None)
+    q.add_argument("attachment_id", metavar="ID")
+    q.set_defaults(func=cmd_get_image)
+
+    q = sub.add_parser("get-file", help="download one file attachment into the cache and print its path (alias of get-image)")
     q.add_argument("--room", required=True)
     q.add_argument("--token", default=None)
     q.add_argument("attachment_id", metavar="ID")
