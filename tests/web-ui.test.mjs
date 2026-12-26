@@ -1547,19 +1547,21 @@ async function testTask4ReviewFixes() {
   assert(rmBtn, "expected restored .preview-remove button after failed upload");
   assert(rmBtn.disabled === false, ".preview-remove must be re-enabled after failed upload rollback");
 
-  // 2. Non-image file dragenter/dragover does not show #drop-overlay, and dragover/drop call preventDefault.
+  // 2. Non-image files now count as attachments: dragenter/dragover DO show
+  //    #drop-overlay, and dragover/drop still call preventDefault.
+  //    通用文件也属于附件：拖拽显示遮罩，dragover/drop 仍要 preventDefault。
   const dropOverlay = doc.getElementById("drop-overlay");
   const pdfDrag = new win.Event("dragenter", { bubbles: true, cancelable: true });
   pdfDrag.dataTransfer = { types: ["Files"], items: [{ kind: "file", type: "application/pdf" }], files: [] };
   doc.dispatchEvent(pdfDrag);
-  assert(dropOverlay.hidden === true, "non-image file dragenter must NOT show #drop-overlay");
+  assert(dropOverlay.hidden === false, "non-image file dragenter must show #drop-overlay");
 
   const pdfDragOver = new win.Event("dragover", { bubbles: true, cancelable: true });
   pdfDragOver.dataTransfer = { types: ["Files"], items: [{ kind: "file", type: "application/pdf" }], files: [], dropEffect: "" };
   doc.dispatchEvent(pdfDragOver);
   assert(pdfDragOver.defaultPrevented === true, "non-image file dragover must call preventDefault to prevent page navigation");
-  assert(dropOverlay.hidden === true, "non-image file dragover must keep #drop-overlay hidden");
-  assert(pdfDragOver.dataTransfer.dropEffect === "none", `expected dropEffect 'none' for non-image dragover, got '${pdfDragOver.dataTransfer.dropEffect}'`);
+  assert(dropOverlay.hidden === false, "non-image file dragover must keep #drop-overlay visible");
+  assert(pdfDragOver.dataTransfer.dropEffect === "copy", `expected dropEffect 'copy' for non-image dragover, got '${pdfDragOver.dataTransfer.dropEffect}'`);
 
   const pdfDrop = new win.Event("drop", { bubbles: true, cancelable: true });
   pdfDrop.dataTransfer = { types: ["Files"], items: [{ kind: "file", type: "application/pdf", getAsFile: () => new win.File([TINY_PNG], "doc.pdf", { type: "application/pdf" }) }], files: [] };

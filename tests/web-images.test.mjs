@@ -22,7 +22,8 @@ function assert(cond, msg) {
 }
 
 // Required HTML/JS markers from spec & brief.
-for (const marker of ['id="image-input"', 'accept="image/*"', 'multiple', "send-image", "X-Agmsg-Meta"]) {
+// 文件上传放开后 accept 不再限定 image/*，新增 send-file 标记。
+for (const marker of ['id="image-input"', "multiple", "send-image", "send-file", "X-Agmsg-Meta"]) {
   assert(rawHtml.includes(marker), `web/index.html missing required marker: ${marker}`);
 }
 assert(

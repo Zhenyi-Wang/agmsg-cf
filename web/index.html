@@ -800,6 +800,28 @@
   }
   .msg-image + .text { margin-top: 6px; }
 
+  /* ── File attachments / 文件附件 ── */
+  .msg-file { margin: 2px 0 0; display: flex; align-items: center; gap: 8px; max-width: 340px; }
+  .msg-file .file-icon {
+    flex: none; width: 34px; height: 34px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+  .msg-file .file-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .msg-file .file-name {
+    font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .msg-file .file-size { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .msg-file .file-dl {
+    flex: none; border: 1px solid var(--line); background: var(--panel); color: var(--accent);
+    border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .msg-file .file-dl:hover:not(:disabled) { border-color: var(--accent); }
+  .msg-file .file-dl:disabled { opacity: .5; cursor: default; }
+  .msg-file .file-expired { font-size: 13px; color: var(--muted); }
+  .msg-file + .text { margin-top: 6px; }
+
   /* ── Composer card ── */
   .composer-wrap {
     flex: none;
@@ -871,6 +893,13 @@
   .preview-item .preview-name {
     width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: 11px; color: var(--muted); text-align: center;
+  }
+  .preview-item.preview-file {
+    width: 108px; max-width: 108px;
+    border: 1px dashed var(--line); border-radius: 8px; padding: 6px 6px 4px;
+  }
+  .preview-item.preview-file .preview-file-icon {
+    color: var(--accent); display: inline-flex; margin-bottom: 2px;
   }
   #image-remove {
     border: 1px solid var(--line);
@@ -1162,8 +1191,8 @@
           <button id="image-remove" type="button" data-i18n="clearImages" data-i18n-title="removeImage" title="移除图片" aria-label="移除图片">清空</button>
         </div>
         <footer>
-          <input id="image-input" type="file" accept="image/*" multiple hidden>
-          <button id="image-btn" type="button" data-i18n-title="chooseImage" title="从相册或文件选择图片" aria-label="从相册或文件选择图片" disabled>
+          <input id="image-input" type="file" multiple hidden>
+          <button id="image-btn" type="button" data-i18n-title="chooseImage" title="选择图片或文件" aria-label="选择图片或文件" disabled>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
               <circle cx="8.5" cy="10" r="1.5"></circle>
@@ -1179,7 +1208,7 @@
 </main>
 
 <div id="drop-overlay" hidden aria-hidden="true">
-  <div class="drop-overlay-inner" data-i18n="dropImagesHint">松开以添加图片</div>
+  <div class="drop-overlay-inner" data-i18n="dropImagesHint">松开以添加图片或文件</div>
 </div>
 
 <div id="lightbox" hidden role="dialog" aria-modal="true" data-i18n-aria="lightboxLabel" aria-label="图片预览">
@@ -1271,7 +1300,7 @@
       inputPlaceholder: "输入消息，Enter 发送，Shift+Enter 换行",
       inputPlaceholderShort: "输入消息…",
       inputPlaceholderDm: "私聊给 {targets}…",
-      dropImagesHint: "松开以添加图片",
+      dropImagesHint: "松开以添加图片或文件",
       enterRoom: "进入房间",
       yourName: "你的名字",
       roomToken: "房间 token",
@@ -1304,7 +1333,7 @@
       invalidToken: "token 无效，请重新输入",
       authFailed: "鉴权失败",
       emptyAuthHint: "输入房间 token 和你的名字即可加入对话。",
-      chooseImage: "从相册或文件选择图片",
+      chooseImage: "选择图片或文件",
       removeImage: "移除图片",
       clearImages: "清空",
       imageExpired: "[图片已过期]",
@@ -1313,6 +1342,9 @@
       gifTooLarge: "动图 GIF 需 ≤ 1 MB 且尺寸 ≤ 2000px",
       imageDecodeFailed: "无法读取该图片",
       imageEncodeFailed: "图片编码失败，请换一张",
+      fileExpired: "[文件已过期]",
+      fileTooLarge: "文件超过 8 MB 上限，未发送",
+      fileDlFailed: "文件下载失败：",
       sendFailed: "发送失败：",
       lightboxLabel: "图片预览",
       closeLightbox: "关闭大图",
@@ -1364,7 +1396,7 @@
       inputPlaceholder: "Type a message. Enter to send, Shift+Enter for a newline",
       inputPlaceholderShort: "Type a message…",
       inputPlaceholderDm: "DM to {targets}…",
-      dropImagesHint: "Drop images to attach",
+      dropImagesHint: "Drop files to attach",
       enterRoom: "Enter room",
       yourName: "Your name",
       roomToken: "Room token",
@@ -1397,7 +1429,7 @@
       invalidToken: "Invalid token, please re-enter",
       authFailed: "Authentication failed",
       emptyAuthHint: "Enter the room token and your name to join the conversation.",
-      chooseImage: "Choose from album or files",
+      chooseImage: "Choose images or files",
       removeImage: "Remove image",
       clearImages: "Clear",
       imageExpired: "[image expired]",
@@ -1406,6 +1438,9 @@
       gifTooLarge: "Animated GIF must be ≤ 1 MB and ≤ 2000px",
       imageDecodeFailed: "Could not decode image",
       imageEncodeFailed: "Failed to encode image",
+      fileExpired: "[file expired]",
+      fileTooLarge: "File exceeds the 8 MB limit; not sent",
+      fileDlFailed: "File download failed: ",
       sendFailed: "Send failed: ",
       lightboxLabel: "Image preview",
       closeLightbox: "Close",
@@ -1642,6 +1677,7 @@
   let roomClosed = false;
   let sending = false;
   let pendingImages = [];
+  let pendingFiles = [];
   let statusKind = "disconnected";
   let noticeState = null;
   let noticeTimer = null;
@@ -1669,7 +1705,7 @@
     else $input.style.height = "";
     // Never set #send.disabled here; empty state is represented only by .is-empty.
     // 禁止在此修改 #send.disabled；空内容弱化仅用 .is-empty 类表达。
-    $send.classList.toggle("is-empty", !$input.value.trim() && pendingImages.length === 0);
+    $send.classList.toggle("is-empty", !$input.value.trim() && pendingImages.length === 0 && pendingFiles.length === 0);
   }
 
   const narrowMq = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 768px)") : null;
@@ -1705,6 +1741,9 @@
   const MAX_LONG_EDGE = 2000;
   const TARGET_IMAGE_BYTES = 500 * 1024;
   const MAX_IMAGE_BYTES = 1024 * 1024;
+  // Mirror of server MAX_FILE_BYTES (src/images.ts).
+  // 与服务端 MAX_FILE_BYTES 保持一致（8 MB 十进制）。
+  const MAX_FILE_BYTES = 8_000_000;
 
   const STATUS_META = {
     connected: { cls: "on", key: "connected" },
@@ -2247,9 +2286,118 @@
     return { blob, mime, width: w, height: h };
   }
 
+  // ── File attachments / 文件附件 ──
+  const FILE_ICON_SVG =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"></path><path d="M14 2v5h5"></path></svg>';
+
+  function fmtSize(n) {
+    if (!Number.isFinite(n) || n < 0) n = 0;
+    if (n < 1024) return `${n} B`;
+    const units = ["KB", "MB", "GB"];
+    let v = n;
+    let i = -1;
+    do {
+      v /= 1024;
+      i += 1;
+    } while (v >= 1024 && i < units.length - 1);
+    return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  }
+
+  function isImageFile(f) {
+    return Boolean(f && typeof f.type === "string" && f.type.startsWith("image/"));
+  }
+
+  function fileExpiredSpan() {
+    const span = document.createElement("span");
+    span.className = "file-expired";
+    span.dataset.i18n = "fileExpired";
+    span.textContent = t("fileExpired");
+    return span;
+  }
+
+  function markFileCardExpired(card) {
+    if (!card || !card.isConnected) return;
+    card.replaceChildren(fileExpiredSpan());
+  }
+
+  // File card for a hydrated attachment; download always goes through an
+  // authorized fetch, never a plain URL with the token in it.
+  // 消息里的文件卡片；下载一律走带鉴权的 fetch，token 不进 URL。
+  function buildFileCard(att) {
+    const card = document.createElement("div");
+    card.className = "msg-file";
+    if (att.expired) {
+      card.append(fileExpiredSpan());
+      return card;
+    }
+    const icon = document.createElement("span");
+    icon.className = "file-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = FILE_ICON_SVG;
+    const info = document.createElement("span");
+    info.className = "file-info";
+    const nm = document.createElement("span");
+    nm.className = "file-name";
+    nm.textContent = att.name || "file";
+    nm.title = att.name || "file";
+    const sz = document.createElement("span");
+    sz.className = "file-size";
+    sz.textContent = fmtSize(att.size || 0);
+    info.append(nm, sz);
+    const dl = document.createElement("button");
+    dl.type = "button";
+    dl.className = "file-dl";
+    dl.textContent = t("download");
+    dl.setAttribute("aria-label", `${t("download")} ${att.name || "file"}`.trim());
+    dl.addEventListener("click", () => downloadAttachment(att, dl));
+    card.append(icon, info, dl);
+    return card;
+  }
+
+  async function downloadAttachment(att, btn) {
+    if (!att || !att.id || btn.dataset.busy === "1") return;
+    const seq = sessionSeq;
+    const original = btn.textContent;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(room)}/attachments/${encodeURIComponent(att.id)}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (seq !== sessionSeq) return;
+      if (res.status === 410 || res.status === 404) {
+        markFileCardExpired(btn.closest(".msg-file"));
+        return;
+      }
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      if (seq !== sessionSeq) return;
+      const url = URL.createObjectURL(blob);
+      objectUrls.add(url);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = att.name || "file";
+      document.body.append(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      if (seq !== sessionSeq) return;
+      showNotice("fileDlFailed", null, { level: "error", rawSuffix: err && err.message ? String(err.message) : "" });
+    } finally {
+      if (seq === sessionSeq) {
+        delete btn.dataset.busy;
+        btn.disabled = false;
+        btn.textContent = original || t("download");
+      }
+    }
+  }
+
   function clearPendingImages() {
     for (const p of pendingImages) URL.revokeObjectURL(p.previewUrl);
     pendingImages = [];
+    pendingFiles = [];
     $imageInput.value = "";
     $imagePreviewList.replaceChildren();
     $imagePreview.hidden = true;
@@ -2258,29 +2406,23 @@
 
   function detachPendingImages() {
     const batch = pendingImages;
+    const files = pendingFiles;
     pendingImages = [];
+    pendingFiles = [];
     $imageInput.value = "";
     $imagePreviewList.replaceChildren();
     $imagePreview.hidden = true;
     syncInputUI();
-    return batch;
+    return { batch, files };
   }
 
   function renderPendingImages() {
-    if (!pendingImages.length) {
+    if (!pendingImages.length && !pendingFiles.length) {
       clearPendingImages();
       return;
     }
     $imagePreviewList.replaceChildren();
-    for (const p of pendingImages) {
-      const item = document.createElement("div");
-      item.className = "preview-item";
-      const img = document.createElement("img");
-      img.src = p.previewUrl;
-      img.alt = p.file.name || "image";
-      const fname = document.createElement("span");
-      fname.className = "preview-name";
-      fname.textContent = p.file.name || "image";
+    const makeRemove = (onRemove) => {
       const rm = document.createElement("button");
       rm.type = "button";
       rm.className = "preview-remove";
@@ -2291,14 +2433,49 @@
       rm.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (sending) return;
+        onRemove();
+        $imageInput.value = "";
+        renderPendingImages();
+      });
+      return rm;
+    };
+    for (const p of pendingImages) {
+      const item = document.createElement("div");
+      item.className = "preview-item";
+      const img = document.createElement("img");
+      img.src = p.previewUrl;
+      img.alt = p.file.name || "image";
+      const fname = document.createElement("span");
+      fname.className = "preview-name";
+      fname.textContent = p.file.name || "image";
+      const rm = makeRemove(() => {
         const idx = pendingImages.indexOf(p);
         if (idx < 0) return;
         pendingImages.splice(idx, 1);
         URL.revokeObjectURL(p.previewUrl);
-        $imageInput.value = "";
-        renderPendingImages();
       });
       item.append(img, fname, rm);
+      $imagePreviewList.append(item);
+    }
+    for (const file of pendingFiles) {
+      const item = document.createElement("div");
+      item.className = "preview-item preview-file";
+      const icon = document.createElement("span");
+      icon.className = "preview-file-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = FILE_ICON_SVG;
+      const fname = document.createElement("span");
+      fname.className = "preview-name";
+      fname.textContent = file.name || "file";
+      const fsize = document.createElement("span");
+      fsize.className = "file-size";
+      fsize.textContent = fmtSize(file.size);
+      const rm = makeRemove(() => {
+        const idx = pendingFiles.indexOf(file);
+        if (idx < 0) return;
+        pendingFiles.splice(idx, 1);
+      });
+      item.append(icon, fname, fsize, rm);
       $imagePreviewList.append(item);
     }
     $imagePreview.hidden = false;
@@ -2505,7 +2682,17 @@
     const body = messageShell(el, own, m.from);
     body.append(createMsgActions(el));
     const atts = msgAttachments(m);
-    if (m.kind === "image" && atts.length) {
+    if (m.kind === "file" && atts.length) {
+      const att = atts[0];
+      body.append(buildFileCard(att));
+      if (m.text && m.text !== "[file]") {
+        const text = document.createElement("div");
+        text.className = "text";
+        text.innerHTML = renderMarkdown(m.text);
+        enhanceMarkdown(text);
+        body.append(text);
+      }
+    } else if (m.kind === "image" && atts.length) {
       const msgSeq = sessionSeq;
       const figure = document.createElement("figure");
       figure.className = "msg-image" + (atts.length > 1 ? " multi" : "");
@@ -2605,7 +2792,7 @@
     if (!notifyOn || !("Notification" in window) || Notification.permission !== "granted") return;
     if (!document.hidden && document.hasFocus()) return;
     try {
-      const rawText = m.kind === "image" ? (m.text || "[image]") : m.text;
+      const rawText = m.kind === "image" ? (m.text || "[image]") : m.kind === "file" ? (m.text || "[file]") : m.text;
       const body = rawText.replace(/\s+/g, " ").slice(0, 140);
       const n = new Notification(`${m.from}${m.to === "all" ? "" : ` · ${t("dm")}`}`, {
         body,
@@ -2866,10 +3053,44 @@
     };
   }
 
+  function buildOptimisticFileCard(file) {
+    const card = document.createElement("div");
+    card.className = "msg-file";
+    const icon = document.createElement("span");
+    icon.className = "file-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = FILE_ICON_SVG;
+    const info = document.createElement("span");
+    info.className = "file-info";
+    const nm = document.createElement("span");
+    nm.className = "file-name";
+    nm.textContent = file.name || "file";
+    nm.title = file.name || "file";
+    const sz = document.createElement("span");
+    sz.className = "file-size";
+    sz.textContent = fmtSize(file.size);
+    info.append(nm, sz);
+    const dl = document.createElement("button");
+    dl.type = "button";
+    dl.className = "file-dl";
+    dl.disabled = true;
+    dl.textContent = "…";
+    card.append(icon, info, dl);
+    return card;
+  }
+
   async function sendMessage() {
     if (sending || roomClosed) return;
     const text = $input.value.trim();
-    if (!text && pendingImages.length === 0) return;
+    // Oversize files never enter the send queue; drop them up front.
+    // 超限文件直接从待发列表剔除并提示，不进入发送队列。
+    const oversize = pendingFiles.filter((f) => f.size > MAX_FILE_BYTES);
+    if (oversize.length) {
+      pendingFiles = pendingFiles.filter((f) => f.size <= MAX_FILE_BYTES);
+      renderPendingImages();
+      showNotice("fileTooLarge", null, { level: "error", autoHideMs: 6000 });
+    }
+    if (!text && pendingImages.length === 0 && pendingFiles.length === 0) return;
 
     const seq = sessionSeq;
     sending = true;
@@ -2881,8 +3102,10 @@
     $input.value = "";
     syncInputUI();
 
-    if (pendingImages.length) {
-      const batch = detachPendingImages();
+    if (pendingImages.length || pendingFiles.length) {
+      const detached = detachPendingImages();
+      const batch = detached.batch;
+      const filesBatch = detached.files;
       const revokeBatch = () => {
         for (const entry of batch) URL.revokeObjectURL(entry.previewUrl);
       };
@@ -2896,22 +3119,25 @@
       if (to !== "all") optimistic.dataset.targets = to;
       const body = messageShell(optimistic, true, name);
       updateMeta(optimistic, {});
-      const figure = document.createElement("figure");
-      figure.className = "msg-image" + (batch.length > 1 ? " multi" : "");
-      const grid = document.createElement("div");
-      grid.className = "img-grid";
-      for (const entry of batch) {
-        const cell = document.createElement("span");
-        cell.className = "img-cell";
-        const img = document.createElement("img");
-        img.src = entry.previewUrl;
-        img.alt = entry.file.name || "image";
-        bindLightboxTrigger(img);
-        cell.append(img);
-        grid.append(cell);
+      if (batch.length) {
+        const figure = document.createElement("figure");
+        figure.className = "msg-image" + (batch.length > 1 ? " multi" : "");
+        const grid = document.createElement("div");
+        grid.className = "img-grid";
+        for (const entry of batch) {
+          const cell = document.createElement("span");
+          cell.className = "img-cell";
+          const img = document.createElement("img");
+          img.src = entry.previewUrl;
+          img.alt = entry.file.name || "image";
+          bindLightboxTrigger(img);
+          cell.append(img);
+          grid.append(cell);
+        }
+        figure.append(grid);
+        body.append(figure);
       }
-      figure.append(grid);
-      body.append(figure);
+      for (const file of filesBatch) body.append(buildOptimisticFileCard(file));
       if (text) {
         const caption = document.createElement("div");
         caption.className = "text";
@@ -2923,31 +3149,97 @@
       $log.scrollTop = $log.scrollHeight;
       updateJumpButton();
 
+      const sent = [];
+      let remaining = filesBatch;
       try {
-        const prepared = [];
-        for (const entry of batch) {
-          prepared.push(await prepareImage(entry.file));
-          if (seq !== sessionSeq) { revokeBatch(); return; }
+        if (batch.length) {
+          const prepared = [];
+          for (const entry of batch) {
+            prepared.push(await prepareImage(entry.file));
+            if (seq !== sessionSeq) { revokeBatch(); return; }
+          }
+          let data;
+          if (prepared.length === 1) {
+            const p = prepared[0];
+            const metaHeader = encodeMetaHeader({
+              from: name,
+              to,
+              name: batch[0].file.name || "image",
+              width: p.width,
+              height: p.height,
+              caption: text,
+            });
+            const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-image`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/octet-stream",
+                "X-Agmsg-Meta": metaHeader,
+              },
+              body: p.blob,
+            });
+            if (seq !== sessionSeq) { revokeBatch(); return; }
+            if (res.status === 404) {
+              removeOptimistic(optimistic);
+              revokeBatch();
+              markClosed();
+              return;
+            }
+            data = await res.json();
+            if (seq !== sessionSeq) { revokeBatch(); return; }
+            if (!res.ok) throw new Error(data.error || res.status);
+          } else {
+            const images = [];
+            for (let i = 0; i < prepared.length; i++) {
+              const b64 = await blobToBase64(prepared[i].blob);
+              if (seq !== sessionSeq) { revokeBatch(); return; }
+              images.push({
+                name: batch[i].file.name || "image",
+                width: prepared[i].width,
+                height: prepared[i].height,
+                data: b64,
+              });
+            }
+            const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-images`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ from: name, to, text, images }),
+            });
+            if (seq !== sessionSeq) { revokeBatch(); return; }
+            if (res.status === 404) {
+              removeOptimistic(optimistic);
+              revokeBatch();
+              markClosed();
+              return;
+            }
+            data = await res.json();
+            if (seq !== sessionSeq) { revokeBatch(); return; }
+            if (!res.ok) throw new Error(data.error || res.status);
+          }
+          sent.push(...data.messages);
         }
-        let data;
-        if (prepared.length === 1) {
-          const p = prepared[0];
+        // One message per file, sent sequentially; files already uploaded stay
+        // visible even if a later one fails.
+        // 文件逐个发送，一条消息一个文件；中途失败时已发出的仍保留。
+        for (const file of filesBatch) {
           const metaHeader = encodeMetaHeader({
             from: name,
             to,
-            name: batch[0].file.name || "image",
-            width: p.width,
-            height: p.height,
+            name: file.name || "file",
+            mime: typeof file.type === "string" && file.type ? file.type : "application/octet-stream",
             caption: text,
           });
-          const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-image`, {
+          const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-file`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${token}`,
               "Content-Type": "application/octet-stream",
               "X-Agmsg-Meta": metaHeader,
             },
-            body: p.blob,
+            body: file,
           });
           if (seq !== sessionSeq) { revokeBatch(); return; }
           if (res.status === 404) {
@@ -2956,53 +3248,27 @@
             markClosed();
             return;
           }
-          data = await res.json();
+          const data = await res.json();
           if (seq !== sessionSeq) { revokeBatch(); return; }
           if (!res.ok) throw new Error(data.error || res.status);
-        } else {
-          const images = [];
-          for (let i = 0; i < prepared.length; i++) {
-            const b64 = await blobToBase64(prepared[i].blob);
-            if (seq !== sessionSeq) { revokeBatch(); return; }
-            images.push({
-              name: batch[i].file.name || "image",
-              width: prepared[i].width,
-              height: prepared[i].height,
-              data: b64,
-            });
-          }
-          const res = await fetch(`/api/rooms/${encodeURIComponent(room)}/send-images`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ from: name, to, text, images }),
-          });
-          if (seq !== sessionSeq) { revokeBatch(); return; }
-          if (res.status === 404) {
-            removeOptimistic(optimistic);
-            revokeBatch();
-            markClosed();
-            return;
-          }
-          data = await res.json();
-          if (seq !== sessionSeq) { revokeBatch(); return; }
-          if (!res.ok) throw new Error(data.error || res.status);
+          remaining = remaining.filter((f) => f !== file);
+          sent.push(...data.messages);
         }
         removeOptimistic(optimistic);
         revokeBatch();
         clearNotice();
-        for (const m of data.messages) addMessage(m, true, { live: true });
+        for (const m of sent) addMessage(m, true, { live: true });
       } catch (err) {
         if (seq !== sessionSeq) { revokeBatch(); return; }
         removeOptimistic(optimistic);
         sending = false;
         pendingImages = batch;
+        pendingFiles = remaining;
         renderPendingImages();
         $input.value = text;
         syncInputUI();
         showNotice("sendFailed", null, { level: "error", rawSuffix: err.message });
+        for (const m of sent) addMessage(m, true, { live: true });
       } finally {
         if (seq === sessionSeq) {
           sending = false;
@@ -3553,26 +3819,32 @@
   });
   function appendPendingFiles(files) {
     if (sending || roomClosed || $input.disabled) return false;
-    const images = files.filter((f) => f && (f.type === "" || f.type.startsWith("image/")));
-    if (!images.length) return false;
-    for (const file of images) {
-      pendingImages.push({ file, previewUrl: URL.createObjectURL(file) });
+    let added = false;
+    for (const f of files) {
+      if (!f) continue;
+      if (isImageFile(f)) {
+        pendingImages.push({ file: f, previewUrl: URL.createObjectURL(f) });
+        added = true;
+      } else {
+        pendingFiles.push(f);
+        added = true;
+      }
     }
-    renderPendingImages();
-    return true;
+    if (added) renderPendingImages();
+    return added;
   }
-  function extractImageFilesFromDataTransfer(dt) {
+  function extractFilesFromDataTransfer(dt) {
     if (!dt) return [];
     const out = [];
     if (dt.files && dt.files.length) {
       for (const f of Array.from(dt.files)) {
-        if (f && (f.type === "" || f.type.startsWith("image/"))) out.push(f);
+        if (f) out.push(f);
       }
       if (out.length) return out;
     }
     if (dt.items && dt.items.length) {
       for (const item of Array.from(dt.items)) {
-        if (item.kind === "file" && (item.type === "" || item.type.startsWith("image/")) && typeof item.getAsFile === "function") {
+        if (item.kind === "file" && typeof item.getAsFile === "function") {
           const f = item.getAsFile();
           if (f) out.push(f);
         }
@@ -3580,17 +3852,17 @@
     }
     return out;
   }
-  function hasDraggedImages(dt) {
+  function hasDraggedFiles(dt) {
     if (!dt) return false;
     if (dt.items && dt.items.length) {
       for (const item of Array.from(dt.items)) {
-        if (item.kind === "file" && (item.type === "" || item.type.startsWith("image/"))) return true;
+        if (item.kind === "file") return true;
       }
       return false;
     }
     if (dt.files && dt.files.length) {
       for (const f of Array.from(dt.files)) {
-        if (f && (f.type === "" || f.type.startsWith("image/"))) return true;
+        if (f) return true;
       }
       return false;
     }
@@ -3608,7 +3880,7 @@
     const items = ev.clipboardData && ev.clipboardData.items ? Array.from(ev.clipboardData.items) : [];
     const files = [];
     for (const item of items) {
-      if (item.kind === "file" && (item.type === "" || item.type.startsWith("image/"))) {
+      if (item.kind === "file") {
         const f = item.getAsFile();
         if (f) files.push(f);
       }
@@ -3619,7 +3891,7 @@
   });
   document.addEventListener("dragenter", (ev) => {
     if (sending || roomClosed || $input.disabled) return;
-    if (!hasDraggedImages(ev.dataTransfer)) return;
+    if (!hasDraggedFiles(ev.dataTransfer)) return;
     ev.preventDefault();
     dragDepth += 1;
     $dropOverlay.hidden = false;
@@ -3629,11 +3901,11 @@
     const hasFiles = Boolean(dt && dt.types && Array.from(dt.types).includes("Files"));
     if (!hasFiles) return;
     ev.preventDefault();
-    const canDropImages = !sending && !roomClosed && !$input.disabled && hasDraggedImages(dt);
-    try { dt.dropEffect = canDropImages ? "copy" : "none"; } catch {}
-    if (canDropImages) dragDepth = Math.max(dragDepth, 1);
+    const canDropFiles = !sending && !roomClosed && !$input.disabled && hasDraggedFiles(dt);
+    try { dt.dropEffect = canDropFiles ? "copy" : "none"; } catch {}
+    if (canDropFiles) dragDepth = Math.max(dragDepth, 1);
     else dragDepth = 0;
-    $dropOverlay.hidden = !canDropImages;
+    $dropOverlay.hidden = !canDropFiles;
   });
   document.addEventListener("dragleave", () => {
     if (dragDepth <= 0) return;
@@ -3647,7 +3919,7 @@
     const hasFiles = Boolean(dt && dt.types && Array.from(dt.types).includes("Files"));
     if (hasFiles) ev.preventDefault();
     if (sending || roomClosed || $input.disabled) return;
-    const files = extractImageFilesFromDataTransfer(dt);
+    const files = extractFilesFromDataTransfer(dt);
     if (!files.length) return;
     ev.preventDefault();
     appendPendingFiles(files);
