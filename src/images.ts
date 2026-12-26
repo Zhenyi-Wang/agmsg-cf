@@ -10,12 +10,44 @@ export const MAX_IMAGES_PER_MESSAGE = 9;
 export const MAX_IMAGE_BATCH_BYTES = 6 * 1024 * 1024;
 export const ATTACHMENT_ID_RE = /^[0-9a-f]{32}$/;
 
+// Generic file attachments: one file per message, no type whitelist.
+// 通用文件附件：单文件上限 8 MB（十进制），给 DO 单行 8 MiB 硬顶留行开销余量。
+export const MAX_FILE_BYTES = 8_000_000;
+const DEFAULT_FILE_MIME = "application/octet-stream";
+// Common mime → cache/display extension for generic files (display only;
+// storage paths are keyed by attachment id, so this is cosmetic).
+// 常见 mime → 扩展名，只影响展示与默认名；落盘路径按附件 id，不依赖它。
+const FILE_EXT: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/zip": "zip",
+  "application/gzip": "gz",
+  "application/x-tar": "tar",
+  "application/json": "json",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/csv": "csv",
+  "text/html": "html",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "video/mp4": "mp4",
+};
+// RFC 7230 token "/" token — safe to echo in a Content-Type header.
+const FILE_MIME_RE = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,62}\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]{0,62}$/;
+
 export interface ParsedImageMeta {
   from: string;
   to: string[];
   name: string;
   width: number | null;
   height: number | null;
+  caption: string;
+}
+
+export interface ParsedFileMeta {
+  from: string;
+  to: string[];
+  name: string;
+  mime: string;
   caption: string;
 }
 
@@ -48,7 +80,7 @@ const MIME_EXT: Record<ImageMime, string> = {
 };
 
 /** Reduce a client-supplied filename to a safe basename for display/storage. */
-export function sanitizeFilename(name: string, mime: ImageMime): string {
+export function sanitizeFilename(name: string, fallbackName: string): string {
   // Normalize Windows separators first so basename works across slash styles.
   let s = name.replace(/\\/g, "/");
   s = s.slice(s.lastIndexOf("/") + 1);
@@ -56,7 +88,22 @@ export function sanitizeFilename(name: string, mime: ImageMime): string {
   s = s.replace(/[\\/:*?"<>|]/g, "_");
   s = s.trim().replace(/^[. ]+/, "").replace(/[. ]+$/, "");
   s = s.slice(0, 120);
-  return s.length > 0 ? s : `image.${MIME_EXT[mime]}`;
+  return s.length > 0 ? s : fallbackName;
+}
+
+/** Image attachments keep their legacy default name (image.<ext>). */
+export function sanitizeImageFilename(name: string, mime: ImageMime): string {
+  return sanitizeFilename(name, `image.${MIME_EXT[mime]}`);
+}
+
+/** Generic files fall back to file.<ext from mime>, ultimately file.bin. */
+export function sanitizeFileFilename(name: string, mime: string): string {
+  return sanitizeFilename(name, `file.${FILE_EXT[mime] ?? "bin"}`);
+}
+
+/** Clamp a client-declared MIME to a header-safe token; never trust it verbatim. */
+export function normalizeFileMime(v: unknown): string {
+  return typeof v === "string" && FILE_MIME_RE.test(v) ? v.toLowerCase() : DEFAULT_FILE_MIME;
 }
 
 function toHexLower(bytes: Uint8Array): string {
@@ -104,8 +151,16 @@ function parseDimension(value: unknown): number | null | undefined {
   return undefined;
 }
 
-/** Decode and validate an X-Image-Meta header value; returns null if unusable. */
-export function parseImageMeta(header: string | null): ParsedImageMeta | null {
+/** Shared X-Agmsg-Meta validation: sender, targets, name, caption. */
+interface MetaBase {
+  raw: Record<string, unknown>;
+  from: string;
+  to: string[];
+  name: string;
+  caption: string;
+}
+
+function parseMetaBase(header: string | null): MetaBase | null {
   if (!header) return null;
   const jsonText = base64urlToUtf8(header);
   if (jsonText === null) return null;
@@ -140,17 +195,40 @@ export function parseImageMeta(header: string | null): ParsedImageMeta | null {
   if (caption === null) return null;
   if (new TextEncoder().encode(caption).length > MAX_IMAGE_CAPTION_BYTES) return null;
 
-  const width = parseDimension(obj.width);
-  const height = parseDimension(obj.height);
+  return { raw: obj, from: obj.from, to: targets, name: obj.name, caption };
+}
+
+/** Decode and validate an image message's X-Agmsg-Meta header; null if unusable. */
+export function parseImageMeta(header: string | null): ParsedImageMeta | null {
+  const base = parseMetaBase(header);
+  if (!base) return null;
+
+  const width = parseDimension(base.raw.width);
+  const height = parseDimension(base.raw.height);
   if (width === undefined || height === undefined) return null;
 
   return {
-    from: obj.from,
-    to: targets,
-    name: obj.name,
+    from: base.from,
+    to: base.to,
+    name: base.name,
     width: width ?? null,
     height: height ?? null,
-    caption,
+    caption: base.caption,
+  };
+}
+
+/** Decode and validate a file message's X-Agmsg-Meta header; null if unusable.
+ *  No magic-byte check happens for files — the declared mime is clamped to a
+ *  header-safe token and downloads always carry attachment disposition. */
+export function parseFileMeta(header: string | null): ParsedFileMeta | null {
+  const base = parseMetaBase(header);
+  if (!base) return null;
+  return {
+    from: base.from,
+    to: base.to,
+    name: base.name,
+    mime: normalizeFileMime(base.raw.mime),
+    caption: base.caption,
   };
 }
 

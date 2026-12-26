@@ -20,7 +20,8 @@ cleanup() {
   [ -n "${DEV_PID:-}" ] && kill "$DEV_PID" 2>/dev/null || true
   [ -n "${DEV_PID:-}" ] && pkill -P "$DEV_PID" 2>/dev/null || true
   pkill -f "wrangler dev --port ${PORT}" 2>/dev/null || true
-  rm -f "$AGMSG_CF_CONFIG" /tmp/agmsg-img-* /tmp/agmsg-cap.json /tmp/agmsg-smoke.tar.gz /tmp/agmsg-smoke-tar-list.txt
+  rm -rf /tmp/agmsg-file-cachedir
+  rm -f "$AGMSG_CF_CONFIG" /tmp/agmsg-img-* /tmp/agmsg-file-* /tmp/agmsg-cap.json /tmp/agmsg-smoke.tar.gz /tmp/agmsg-smoke-tar-list.txt
 }
 trap cleanup EXIT
 
@@ -223,6 +224,113 @@ assert m["text"] == "[image]", m
 assert m["attachment"]["name"] == "empty.jpg" and m["attachment"]["width"] is None and m["attachment"]["height"] is None, m
 ' || fail "empty caption fallback check failed: $RESP_EMPTY_CAP"
 curl -s "$BASE/api/rooms/imgroom/history?me=bob" -H "Authorization: Bearer $IMGROOM_TOK" | grep -q '"text":"\[image\]"' || fail "empty caption fallback missing in history"
+
+echo "== file attachments =="
+make_pdf() {
+  python3 -c 'import sys;n=int(sys.argv[2]);open(sys.argv[1],"wb").write(b"%PDF-1.4\n"+b"x"*(n-9))' "$1" "$2"
+}
+send_file_code() {
+  local room="$1" tok="$2" meta="$3" file="$4"
+  curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+    -X POST "$BASE/api/rooms/$room/send-file" \
+    -H "Authorization: Bearer $tok" \
+    -H "X-Agmsg-Meta: $meta" \
+    --data-binary "@$file"
+}
+
+# 1. Basic upload: CJK name, declared mime, caption
+FILEROOM_TOK=$(create_room_token "fileroom")
+make_pdf /tmp/agmsg-file-report.pdf 4096
+FMETA=$(b64meta '{"from":"alice","to":"all","name":"报告.pdf","mime":"application/pdf","caption":"文档"}')
+FRESP=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/rooms/fileroom/send-file" \
+  -H "Authorization: Bearer $FILEROOM_TOK" -H "X-Agmsg-Meta: $FMETA" \
+  --data-binary @/tmp/agmsg-file-report.pdf)
+FCODE=$(printf '%s' "$FRESP" | tail -n1)
+FBODY=$(printf '%s' "$FRESP" | sed '$d')
+[ "$FCODE" = "201" ] || fail "file upload expected 201 got $FCODE: $FBODY"
+FATT=$(printf '%s' "$FBODY" | python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)
+m = d["messages"][0]
+assert m["kind"] == "file", m
+assert m["text"] == "文档", m
+att = m["attachment"]
+assert re.match(r"^[0-9a-f]{32}$", att["id"]), att
+assert att["mime"] == "application/pdf" and att["size"] == 4096 and att["expired"] is False, att
+assert att["name"] == "报告.pdf" and att["width"] is None and att["height"] is None, att
+assert "data" not in m and "data" not in att
+print(att["id"])
+') || fail "file upload response check failed: $FBODY"
+
+# 2. History carries kind:file metadata
+curl -s "$BASE/api/rooms/fileroom/history?me=bob" -H "Authorization: Bearer $FILEROOM_TOK" | grep -q '"kind":"file"' || fail "history missing kind:file"
+
+# 3. Download: bytes match, attachment disposition with RFC 5987 name, safe headers
+curl -s -D /tmp/agmsg-file-hdrs.txt -o /tmp/agmsg-file-dl.pdf \
+  -H "Authorization: Bearer $FILEROOM_TOK" "$BASE/api/rooms/fileroom/attachments/$FATT"
+grep -qi '^content-type: application/pdf' /tmp/agmsg-file-hdrs.txt || fail "file missing Content-Type"
+grep -qi '^content-disposition: attachment;' /tmp/agmsg-file-hdrs.txt || fail "file missing attachment disposition"
+grep -qi "filename\*=UTF-8''" /tmp/agmsg-file-hdrs.txt || fail "file disposition missing RFC 5987 name"
+grep -qi '^x-content-type-options: nosniff' /tmp/agmsg-file-hdrs.txt || fail "file missing nosniff"
+grep -qi "^content-security-policy: default-src 'none'" /tmp/agmsg-file-hdrs.txt || fail "file missing CSP"
+[ "$(sha256sum /tmp/agmsg-file-report.pdf | awk '{print $1}')" = "$(sha256sum /tmp/agmsg-file-dl.pdf | awk '{print $1}')" ] || fail "file download sha mismatch"
+# image downloads stay inline (no disposition header at all)
+curl -s -D /tmp/agmsg-file-imghdrs.txt -o /dev/null \
+  -H "Authorization: Bearer $IMGROOM_TOK" "$BASE/api/rooms/imgroom/attachments/$ATT1"
+grep -qi '^content-disposition:' /tmp/agmsg-file-imghdrs.txt && fail "image download must not carry Content-Disposition"
+
+# 4. Invalid uploads
+make_pdf /tmp/agmsg-file-over.pdf 8000001
+FMETA_ANY=$(b64meta '{"from":"alice","to":"all","name":"big.pdf","mime":"application/pdf","caption":""}')
+[ "$(send_file_code fileroom "$FILEROOM_TOK" "$FMETA_ANY" /tmp/agmsg-file-over.pdf)" = "413" ] || fail "oversize file not 413"
+printf '' > /tmp/agmsg-file-empty.bin
+[ "$(send_file_code fileroom "$FILEROOM_TOK" "$FMETA_ANY" /tmp/agmsg-file-empty.bin)" = "413" ] || fail "empty file not 413"
+[ "$(send_file_code fileroom "$FILEROOM_TOK" "not-valid-meta!!!" /tmp/agmsg-file-report.pdf)" = "400" ] || fail "file bad meta not 400"
+
+# 4b. Missing mime falls back to octet-stream; blank caption falls back to "[file]"
+FMETA_NOMIME=$(b64meta '{"from":"alice","to":"all","name":"blob.dat","caption":"  "}')
+FRESP2=$(curl -s -X POST "$BASE/api/rooms/fileroom/send-file" \
+  -H "Authorization: Bearer $FILEROOM_TOK" -H "X-Agmsg-Meta: $FMETA_NOMIME" \
+  --data-binary @/tmp/agmsg-file-report.pdf)
+printf '%s' "$FRESP2" | python3 -c '
+import json, sys
+m = json.load(sys.stdin)["messages"][0]
+assert m["kind"] == "file" and m["text"] == "[file]", m
+assert m["attachment"]["mime"] == "application/octet-stream", m
+assert m["attachment"]["name"] == "blob.dat", m
+' || fail "no-mime fallback check failed: $FRESP2"
+
+# 4c. Active content is accepted as a file (no sniffing) but downloads, never renders
+printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > /tmp/agmsg-file-evil.svg
+FMETA_SVG=$(b64meta '{"from":"alice","to":"all","name":"evil.svg","mime":"image/svg+xml","caption":""}')
+SVGBODY=$(curl -s -X POST "$BASE/api/rooms/fileroom/send-file" \
+  -H "Authorization: Bearer $FILEROOM_TOK" -H "X-Agmsg-Meta: $FMETA_SVG" \
+  --data-binary @/tmp/agmsg-file-evil.svg)
+SVGATT=$(printf '%s' "$SVGBODY" | python3 -c 'import json,sys;print(json.load(sys.stdin)["messages"][0]["attachment"]["id"])') \
+  || fail "svg-as-file send failed: $SVGBODY"
+curl -s -D /tmp/agmsg-file-svghdrs.txt -o /dev/null \
+  -H "Authorization: Bearer $FILEROOM_TOK" "$BASE/api/rooms/fileroom/attachments/$SVGATT"
+grep -qi '^content-disposition: attachment' /tmp/agmsg-file-svghdrs.txt || fail "svg file must download as attachment"
+
+# 5. CLI roundtrip: join first (join pins the cursor), send, wait auto-download
+#    join 后游标钉在当前 maxId，之前的消息不回放——必须 join 完再发。
+export AGMSG_CF_SERVER="$BASE"
+export AGMSG_CF_CACHE_DIR="/tmp/agmsg-file-cachedir"
+rm -rf "$AGMSG_CF_CACHE_DIR"
+uv run --quiet skill/scripts/agmsg_cf.py join --room fileroom --token "$FILEROOM_TOK" --name cc-cli --device mech >/dev/null
+FMETA_CLI=$(b64meta '{"from":"alice","to":"all","name":"cli-roundtrip.pdf","mime":"application/pdf","caption":"CLI 传文件"}')
+curl -s -X POST "$BASE/api/rooms/fileroom/send-file" \
+  -H "Authorization: Bearer $FILEROOM_TOK" -H "X-Agmsg-Meta: $FMETA_CLI" \
+  --data-binary @/tmp/agmsg-file-report.pdf >/dev/null
+uv run --quiet skill/scripts/agmsg_cf.py wait --room fileroom --me cc-cli --timeout 5 | tee /tmp/agmsg-file-wait.txt | grep -q "\[file\]" || fail "wait missing [file] line"
+WAIT_PATH=$(grep -o '/[^ ]*\.pdf' /tmp/agmsg-file-wait.txt | head -n1)
+[ -n "$WAIT_PATH" ] && [ -f "$WAIT_PATH" ] || fail "wait did not download the file"
+cmp -s "$WAIT_PATH" /tmp/agmsg-file-report.pdf || fail "CLI downloaded bytes mismatch"
+# CLI send --file posts its own message (round-trip through the real server)
+uv run --quiet skill/scripts/agmsg_cf.py send --room fileroom --from cc-cli --to all --file /tmp/agmsg-file-report.pdf "CLI 传文件" >/dev/null
+unset AGMSG_CF_SERVER AGMSG_CF_CACHE_DIR
+
+[ "$(code -X DELETE "$BASE/api/rooms/fileroom" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete fileroom"
 
 # 6. Global & local quota scenarios (fresh state)
 [ "$(code -X DELETE "$BASE/api/rooms/imgroom" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete imgroom"

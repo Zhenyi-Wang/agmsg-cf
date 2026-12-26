@@ -42,7 +42,7 @@ export interface EventMessage {
   from: string;
   to: string;
   ts: number;
-  kind: "text" | "image";
+  kind: "text" | "image" | "file";
   text: string;
   attachments?: EventAttachment[];
 }
@@ -376,7 +376,7 @@ export function eventDefinition(room: string | null) {
               from: { type: "string" },
               to: { type: "string" },
               ts: { type: "integer" },
-              kind: { type: "string", enum: ["text", "image"] },
+              kind: { type: "string", enum: ["text", "image", "file"] },
               text: { type: "string" },
               attachments: {
                 type: "array",

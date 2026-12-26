@@ -11,6 +11,7 @@ import {
 } from "./auth";
 import {
   ImageApiError,
+  MAX_FILE_BYTES,
   MAX_IMAGE_BATCH_BYTES,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_CAPTION_BYTES,
@@ -18,10 +19,12 @@ import {
   decodeBase64Bytes,
   isValidAttachmentId,
   newAttachmentId,
+  parseFileMeta,
   parseImageMeta,
-  sanitizeFilename,
+  sanitizeFileFilename,
+  sanitizeImageFilename,
   sniffImageMime,
-  type ImageMime,
+  type ParsedFileMeta,
   type ParsedImageMeta,
 } from "./images";
 import {
@@ -106,6 +109,17 @@ function isSqliteFull(err: unknown): boolean {
   return /SQLITE_FULL|database or disk is full/i.test(msg);
 }
 
+/** Build a safe Content-Disposition filename pair (RFC 6266/5987).
+ *  生成 Content-Disposition 的 ASCII 兜底名与 RFC 5987 编码名。 */
+function contentDispositionFilename(name: string): { ascii: string; encoded: string } {
+  const cleaned = name.replace(/[\r\n\x00-\x1f\x7f"\\]/g, "_").trim() || "file";
+  // Keep only printable ASCII for the quoted fallback; collapse to underscores
+  // so the raw value can never break out of the quotes.
+  // ASCII 兜底名只留可打印字符，其余压成下划线，保证引号内安全。
+  const ascii = cleaned.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "_") || "file";
+  return { ascii, encoded: encodeURIComponent(cleaned).replace(/'/g, "%27") };
+}
+
 export class Room extends DurableObject<AppEnv> {
   private helloTimers = new Map<WebSocket, ReturnType<typeof setTimeout>>();
   // Serialize room image writes (reserve -> insert) without blocking usageSnapshot/evictOldest.
@@ -163,7 +177,8 @@ export class Room extends DurableObject<AppEnv> {
           width   INTEGER,
           height  INTEGER,
           data    BLOB,
-          created INTEGER NOT NULL
+          created INTEGER NOT NULL,
+          disp    TEXT NOT NULL DEFAULT 'inline'
         );
         CREATE TABLE IF NOT EXISTS meta (
           k TEXT PRIMARY KEY,
@@ -219,6 +234,10 @@ export class Room extends DurableObject<AppEnv> {
     try {
       this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN attachment_ids TEXT");
     } catch {}
+    // Rooms created before generic file attachments existed / 早于通用文件附件的老房间补列
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE attachments ADD COLUMN disp TEXT NOT NULL DEFAULT 'inline'");
+    } catch {}
     try {
       this.ctx.storage.sql.exec("ALTER TABLE subscriptions ADD COLUMN include_text INTEGER NOT NULL DEFAULT 0");
     } catch {}
@@ -267,7 +286,7 @@ export class Room extends DurableObject<AppEnv> {
           metas.set(a.id, {
             id: a.id,
             name: a.name,
-            mime: a.mime as ImageMime,
+            mime: a.mime,
             size: a.size,
             width: a.width,
             height: a.height,
@@ -277,7 +296,7 @@ export class Room extends DurableObject<AppEnv> {
       } catch {}
     }
     return rows.map((r) => {
-      const kind: MessageKind = r.kind === "image" ? "image" : "text";
+      const kind: MessageKind = r.kind === "image" ? "image" : r.kind === "file" ? "file" : "text";
       const msg: Msg = {
         id: r.id,
         from: r.sender,
@@ -286,7 +305,7 @@ export class Room extends DurableObject<AppEnv> {
         ts: r.ts,
         kind,
       };
-      if (kind === "image") {
+      if (kind === "image" || kind === "file") {
         const atts = this.rowAttachmentIds(r)
           .map((id) => metas.get(id))
           .filter((a): a is AttachmentMeta => Boolean(a));
@@ -404,21 +423,18 @@ export class Room extends DurableObject<AppEnv> {
     ]);
   }
 
+  async sendFile(room: string, meta: ParsedFileMeta, data: ArrayBuffer): Promise<Msg[]> {
+    const mime = meta.mime;
+    return this.persistAttachments(room, meta.from, meta.to, meta.caption, [
+      { name: sanitizeFileFilename(meta.name, mime), mime, size: data.byteLength, width: null, height: null, data },
+    ], "file");
+  }
+
   async sendImageBatch(
     room: string,
     meta: ParsedImageMeta,
     inputs: { name: string; width: number | null; height: number | null; data: ArrayBuffer }[],
   ): Promise<Msg[]> {
-    if (!isValidPeerName(meta.from)) throw new ImageApiError(400, "invalid sender name");
-    const unique = meta.to.includes("all") ? ["all"] : [...new Set(meta.to)];
-    if (unique.length === 0) throw new ImageApiError(400, "missing target");
-    for (const t of unique) {
-      if (t !== "all" && !isValidPeerName(t)) throw new ImageApiError(400, "invalid target");
-    }
-    const trimmedCaption = meta.caption.trim();
-    if (new TextEncoder().encode(trimmedCaption).length > MAX_IMAGE_CAPTION_BYTES) {
-      throw new ImageApiError(400, "caption too large");
-    }
     if (inputs.length === 0) throw new ImageApiError(400, "empty images");
     if (inputs.length > MAX_IMAGES_PER_MESSAGE) {
       throw new ImageApiError(413, `too many images (max ${MAX_IMAGES_PER_MESSAGE})`);
@@ -434,16 +450,44 @@ export class Room extends DurableObject<AppEnv> {
         data: inp.data,
         size,
         mime,
-        name: sanitizeFilename(inp.name, mime),
+        name: sanitizeImageFilename(inp.name, mime),
         width: inp.width,
         height: inp.height,
       };
     });
+    return this.persistAttachments(room, meta.from, meta.to, meta.caption, prepared, "image");
+  }
+
+  /** Shared quota + insert path for image and file attachments.
+   *  图片与文件附件共用的配额与落库路径。 */
+  private async persistAttachments(
+    room: string,
+    from: string,
+    rawTo: string[],
+    rawCaption: string,
+    prepared: { name: string; mime: string; size: number; width: number | null; height: number | null; data: ArrayBuffer }[],
+    kind: "image" | "file",
+  ): Promise<Msg[]> {
+    if (!isValidPeerName(from)) throw new ImageApiError(400, "invalid sender name");
+    const unique = rawTo.includes("all") ? ["all"] : [...new Set(rawTo)];
+    if (unique.length === 0) throw new ImageApiError(400, "missing target");
+    for (const t of unique) {
+      if (t !== "all" && !isValidPeerName(t)) throw new ImageApiError(400, "invalid target");
+    }
+    const trimmedCaption = rawCaption.trim();
+    if (new TextEncoder().encode(trimmedCaption).length > MAX_IMAGE_CAPTION_BYTES) {
+      throw new ImageApiError(400, "caption too large");
+    }
+    for (const p of prepared) {
+      const max = kind === "file" ? MAX_FILE_BYTES : MAX_IMAGE_BYTES;
+      if (p.size === 0) throw new ImageApiError(413, kind === "file" ? "empty file" : "empty image");
+      if (p.size > max) throw new ImageApiError(413, kind === "file" ? "file too large" : "image too large");
+    }
     const totalSize = prepared.reduce((n, p) => n + p.size, 0);
-    if (totalSize > MAX_IMAGE_BATCH_BYTES) {
+    if (kind === "image" && totalSize > MAX_IMAGE_BATCH_BYTES) {
       throw new ImageApiError(413, "images too large");
     }
-    const text = trimmedCaption || "[image]";
+    const text = trimmedCaption || (kind === "file" ? "[file]" : "[image]");
     const roomCap = this.roomAttachmentCap();
     if (totalSize > roomCap) throw new ImageApiError(507, "storage full");
 
@@ -484,6 +528,7 @@ export class Room extends DurableObject<AppEnv> {
 
       const ts = Date.now();
       const ids = prepared.map(() => newAttachmentId());
+      const disp = kind === "file" ? "attachment" : "inline";
       const attMetaList: AttachmentMeta[] = prepared.map((p, i) => ({
         id: ids[i]!,
         name: p.name,
@@ -500,7 +545,7 @@ export class Room extends DurableObject<AppEnv> {
           for (let i = 0; i < prepared.length; i++) {
             const p = prepared[i]!;
             this.ctx.storage.sql.exec(
-              "INSERT INTO attachments (id, name, mime, size, width, height, data, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              "INSERT INTO attachments (id, name, mime, size, width, height, data, created, disp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
               ids[i]!,
               p.name,
               p.mime,
@@ -509,17 +554,19 @@ export class Room extends DurableObject<AppEnv> {
               p.height,
               p.data,
               ts,
+              disp,
             );
           }
           const inserted: Msg[] = [];
           for (const target of unique) {
             const row = this.ctx.storage.sql
               .exec<{ id: number }>(
-                "INSERT INTO messages (sender, target, text, ts, kind, attachment_id, attachment_ids) VALUES (?, ?, ?, ?, 'image', ?, ?) RETURNING id",
-                meta.from,
+                "INSERT INTO messages (sender, target, text, ts, kind, attachment_id, attachment_ids) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                from,
                 target,
                 text,
                 ts,
+                kind,
                 ids[0]!,
                 idsJson,
               )
@@ -527,11 +574,11 @@ export class Room extends DurableObject<AppEnv> {
             if (!row) continue;
             inserted.push({
               id: row.id,
-              from: meta.from,
+              from,
               to: target,
               text,
               ts,
-              kind: "image",
+              kind,
               attachment: attMetaList[0],
               attachments: attMetaList,
             });
@@ -563,7 +610,7 @@ export class Room extends DurableObject<AppEnv> {
         console.warn("commitReservation failed", err);
         await admin.releaseReservation(room).catch(() => {});
       }
-      this.upsertSenderAndPush(meta.from, ts, out);
+      this.upsertSenderAndPush(from, ts, out);
       this.queueNotifications(out);
       return out;
     });
@@ -900,7 +947,7 @@ export class Room extends DurableObject<AppEnv> {
     const attIds = new Set<string>();
     const parsedIds = new Map<number, string[]>();
     for (const r of rows) {
-      if (r.kind !== "image" || !r.attachment_ids) continue;
+      if ((r.kind !== "image" && r.kind !== "file") || !r.attachment_ids) continue;
       try {
         const parsed = JSON.parse(r.attachment_ids) as unknown;
         if (Array.isArray(parsed)) {
@@ -934,10 +981,10 @@ export class Room extends DurableObject<AppEnv> {
         from: r.sender,
         to: r.target,
         ts: r.ts,
-        kind: r.kind === "image" ? "image" : "text",
+        kind: r.kind === "image" ? "image" : r.kind === "file" ? "file" : "text",
         text: r.text,
       };
-      if (r.kind === "image") {
+      if (r.kind === "image" || r.kind === "file") {
         const atts = (parsedIds.get(r.id) ?? [])
           .map((id) => attMeta.get(id))
           .filter((a): a is EventAttachment => Boolean(a));
@@ -1481,11 +1528,17 @@ export class Room extends DurableObject<AppEnv> {
     }
     const contentLength = Number(clHeader.trim());
     if (!Number.isSafeInteger(contentLength) || contentLength > MAX_IMAGE_BYTES) {
+      // Drain before replying so the client can actually read the 413 (see
+      // handleSendFile). / 先排干再回 413，否则连接被重置读不到状态码。
+      await request.arrayBuffer().catch(() => {});
       return errorResponse(413, "image too large");
     }
 
     const meta = parseImageMeta(request.headers.get("X-Agmsg-Meta"));
-    if (!meta) return errorResponse(400, "invalid metadata");
+    if (!meta) {
+      await request.arrayBuffer().catch(() => {});
+      return errorResponse(400, "invalid metadata");
+    }
 
     const data = await request.arrayBuffer();
     if (data.byteLength === 0 || data.byteLength > MAX_IMAGE_BYTES) {
@@ -1494,6 +1547,43 @@ export class Room extends DurableObject<AppEnv> {
 
     try {
       const messages = await this.sendImage(room, meta, data);
+      return json({ messages }, 201);
+    } catch (err) {
+      if (err instanceof ImageApiError) return errorResponse(err.status, err.code);
+      throw err;
+    }
+  }
+
+  private async handleSendFile(request: Request, room: string): Promise<Response> {
+    const token = tokenFromRequest(request);
+    if (!(await this.verify(token))) return errorResponse(401, "invalid room token");
+
+    const clHeader = request.headers.get("Content-Length");
+    if (clHeader === null || !/^\d+$/.test(clHeader.trim())) {
+      return errorResponse(411, "content-length required");
+    }
+    const contentLength = Number(clHeader.trim());
+    if (!Number.isSafeInteger(contentLength) || contentLength > MAX_FILE_BYTES) {
+      // Drain the body before replying, or the client's upload races the 413
+      // and the connection resets before it can read the status.
+      // 先把 body 排干再回 413，否则客户端还在传、连接被重置读不到状态码。
+      await request.arrayBuffer().catch(() => {});
+      return errorResponse(413, "file too large");
+    }
+
+    const meta = parseFileMeta(request.headers.get("X-Agmsg-Meta"));
+    if (!meta) {
+      await request.arrayBuffer().catch(() => {});
+      return errorResponse(400, "invalid metadata");
+    }
+
+    const data = await request.arrayBuffer();
+    if (data.byteLength === 0 || data.byteLength > MAX_FILE_BYTES) {
+      return errorResponse(413, data.byteLength === 0 ? "empty file" : "file too large");
+    }
+
+    try {
+      const messages = await this.sendFile(room, meta, data);
       return json({ messages }, 201);
     } catch (err) {
       if (err instanceof ImageApiError) return errorResponse(err.status, err.code);
@@ -1562,11 +1652,11 @@ export class Room extends DurableObject<AppEnv> {
     if (!(await this.verify(token))) return errorResponse(401, "invalid room token");
     if (!id || !isValidAttachmentId(id)) return errorResponse(400, "invalid attachment id");
 
-    let row: { mime: string; size: number; data: ArrayBuffer | null } | undefined;
+    let row: { name: string; mime: string; size: number; data: ArrayBuffer | null; disp: string } | undefined;
     try {
       row = this.ctx.storage.sql
-        .exec<{ mime: string; size: number; data: ArrayBuffer | null }>(
-          "SELECT mime, size, data FROM attachments WHERE id = ?",
+        .exec<{ name: string; mime: string; size: number; data: ArrayBuffer | null; disp: string }>(
+          "SELECT name, mime, size, data, disp FROM attachments WHERE id = ?",
           id,
         )
         .toArray()[0];
@@ -1576,16 +1666,21 @@ export class Room extends DurableObject<AppEnv> {
     if (!row) return errorResponse(404, "attachment not found");
     if (row.data === null) return errorResponse(410, "attachment expired");
 
-    return new Response(row.data, {
-      status: 200,
-      headers: {
-        "Content-Type": row.mime,
-        "Content-Length": String(row.size),
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'",
-        "Cache-Control": "private, max-age=3600",
-      },
-    });
+    const headers: Record<string, string> = {
+      "Content-Type": row.mime,
+      "Content-Length": String(row.size),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'",
+      "Cache-Control": "private, max-age=3600",
+    };
+    // Generic files download instead of rendering: never let stored bytes
+    // become an active document in a browser.
+    // 通用文件一律触发下载，不让落库内容在浏览器里当活动文档渲染。
+    if (row.disp === "attachment") {
+      const name = contentDispositionFilename(row.name ?? "");
+      headers["Content-Disposition"] = `attachment; filename="${name.ascii}"; filename*=UTF-8''${name.encoded}`;
+    }
+    return new Response(row.data, { status: 200, headers });
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -1602,6 +1697,13 @@ export class Room extends DurableObject<AppEnv> {
       const room = decodeSegment(sendMatch[1] ?? "");
       if (!room) return errorResponse(400, "invalid room name");
       return this.handleSendImage(request, room);
+    }
+
+    const sendFileMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/send-file$/);
+    if (request.method === "POST" && sendFileMatch) {
+      const room = decodeSegment(sendFileMatch[1] ?? "");
+      if (!room) return errorResponse(400, "invalid room name");
+      return this.handleSendFile(request, room);
     }
 
     const sendMultiMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/send-images$/);

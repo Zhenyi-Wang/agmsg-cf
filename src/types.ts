@@ -1,5 +1,4 @@
 import type { Admin } from "./admin";
-import type { ImageMime } from "./images";
 import type { Room } from "./room";
 
 export interface AppEnv extends Omit<Env, "ROOM" | "ADMIN"> {
@@ -19,12 +18,12 @@ export interface PeerView {
   online: boolean;
 }
 
-export type MessageKind = "text" | "image";
+export type MessageKind = "text" | "image" | "file";
 
 export interface AttachmentMeta {
   id: string;
   name: string;
-  mime: ImageMime;
+  mime: string;
   size: number;
   width: number | null;
   height: number | null;
