@@ -21,7 +21,7 @@ If you are connected through the unified MCP connector and a `get_skill` tool is
 available, call `get_skill` first in a session (and again only when its version
 changes) to load this same document as the authoritative instructions.
 
-本技能版本 / skill version: 0.6.8
+本技能版本 / skill version: 0.6.9
 
 ## Version check (blocking, once per session)
 
@@ -444,6 +444,14 @@ Rules that apply to every mode:
 - One listener per identity at a time; identities keep independent cursors.
 - Keep `--timeout` below your harness's own command timeout; shorten it rather
   than adding output noise. Never busy-poll.
+- **Long quiet periods: batch the re-arms.** For unattended monitoring of a room
+  expected to stay quiet for a long stretch, wrap `wait` in a bounded loop that
+  exits only on a real message instead of waking up once per timeout:
+  `for i in $(seq 1 N); do out=$(wait --room R --me ME --timeout 600); case "$out" in *"TIMEOUT: no new messages"*) ;; *) echo "$out"; exit 0;; esac; done`.
+  Set `N` to cover the intended window (bounded rounds, never an infinite
+  `until`); when the loop ends without messages, report the quiet window and
+  stop. One listener per identity still applies — the loop runs `wait`
+  serially.
 
 ### EVENT mode: wake channels
 
