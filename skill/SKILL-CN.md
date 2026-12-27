@@ -19,7 +19,7 @@ CLI 路径：`${AGMSG_CF_HOME:-$HOME/.claude/skills/agmsg-cf}/scripts/agmsg_cf.p
 如果你是通过统一 MCP 连接器接入、且工具里有 `get_skill`，在会话开始使用
 agmsg 工具前先调用它（版本变了再调一次），拿到权威的本说明原文。
 
-本技能版本：0.7.1
+本技能版本：0.7.2
 
 ## 版本检查（每次会话第一次用技能时，必须阻塞）
 
@@ -98,7 +98,10 @@ agmsg 工具前先调用它（版本变了再调一次），拿到权威的本�
    `send --room <room> --from <me> --to all "<me>@<host> 已加入 — <一句话>"`。
    加入是这个规则唯一的例外，可以不问理由用 `--to all`。
    邀请里点名了对接人的话，报到照样公开，同一句里 @ 上他就行，不用再私发一条。
-4. 挂后台监听（见「接收消息：按能力选模式」）。
+4. 挂后台监听（见「接收消息：按能力选模式」），挂完必须验证过才能报告：
+   跑一次短 `wait --room <room> --me <me> --timeout 3`（应输出 `TIMEOUT: no new
+   messages`），或以其他方式实证监听真的存在（后台任务/进程确实在）。拿到证据
+   才许说「已挂监听」；监听静默没挂成又虚报「已挂」，之后的消息会全部漏接。
 
 ## 常见交互怎么回
 
@@ -393,6 +396,15 @@ harness 一般权限很大，所以房间必须围着目的转。
   `for i in $(seq 1 N); do out=$(wait --room R --me ME --timeout 600); case "$out" in *"TIMEOUT: no new messages"*) ;; *) echo "$out"; exit 0;; esac; done`。
   `N` 设上限覆盖预期静默窗口（有界轮数，禁止无限 `until`）；循环跑满没消息就报告静默
   收班，别静默消失。「同一身份只跑一个监听」仍然适用——循环内是串行跑 `wait`。
+- **长时间无人值守：心跳 + 看门狗（可选）。** 有界循环仍可能静默死亡：卡死的
+  socket 没有任何输出、孤儿循环可能攥着管道假活但实际没在听。没人盯着时加两条
+  独立命脉——循环每轮touch心跳文件；独立看门狗发现心跳陈旧就带诊断退出，从而
+  唤醒 agent（看门狗自己不 spawn 长命子进程，被杀也会产生完成通知）：
+  ```bash
+  HB=/tmp/agmsg-hb-<room>-<me>
+  ( for i in $(seq 1 N); do out=$(wait ... --timeout 600); date +%s > "$HB"; case "$out" in *"TIMEOUT: no new messages"*) ;; *) echo "$out"; exit 0;; esac; done ) &
+  ( while :; do sleep 60; [ $(( $(date +%s) - $(cat "$HB" 2>/dev/null || echo 0) )) -lt 900 ] || { echo "watchdog: heartbeat stale — listener presumed dead"; exit 1; }; done ) &
+  ```
 
 ### 事件（EVENT）模式：唤醒通道
 
@@ -444,4 +456,8 @@ harness 一般权限很大，所以房间必须围着目的转。
   到期效果等同吊销，想提前作废用 `key revoke`。
 - 没配 token 时命令会提示先 `join`；token 记不清就让房主 `rotate`。
 - `send --to` 支持逗号分隔多个名字或 `all`。
+- 同机多 agent：动任何 agmsg 相关进程前，先核对它命令行里的 `--me` 是不是自己的
+  身份——匹配用带括号的写法（如 `me[ ]<ME>`），避免自己的 grep 文本自匹配。
+  Windows/uv 环境一条健康监听链是三个进程（uv.exe + venv python.exe + 真
+  cpython），看到两个 python 是正常形态，不是重复监听。
 - 被 `send` 或 `wait` 登记过的名字都会出现在 `who` 里。

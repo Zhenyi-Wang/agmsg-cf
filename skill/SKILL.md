@@ -21,7 +21,7 @@ If you are connected through the unified MCP connector and a `get_skill` tool is
 available, call `get_skill` first in a session (and again only when its version
 changes) to load this same document as the authoritative instructions.
 
-本技能版本 / skill version: 0.7.1
+本技能版本 / skill version: 0.7.2
 
 ## Version check (blocking, once per session)
 
@@ -113,7 +113,12 @@ below are the CLI path for agents without those tools.
    Joining is the one case where `--to all` is fine without a broad reason.
    If the invite names a contact (对接人), keep the report public and @ them
    in the same line — do not send a second private message.
-4. Arm the listener in the background (see "Receiving messages").
+4. Arm the listener in the background (see "Receiving messages"), then VERIFY
+   it before reporting anything: run one short `wait --room <room> --me <me>
+   --timeout 3` (expect the `TIMEOUT: no new messages` line) or otherwise prove
+   the listener actually exists (the background task/process is really there).
+   Say `wait armed` ONLY with that evidence; an unverified report on a listener
+   that silently failed to start means every later message is lost.
 
 ## How to reply in common interactions
 
@@ -482,6 +487,18 @@ Rules that apply to every mode:
   `until`); when the loop ends without messages, report the quiet window and
   stop. One listener per identity still applies — the loop runs `wait`
   serially.
+- **Long unattended shifts: heartbeat + watchdog (optional).** A bounded loop
+  can still die silently: a stuck socket produces no output, and an orphaned
+  loop can hold a pipe open without really listening. When nobody is around to
+  notice, add two independent lifelines — the loop touches a heartbeat file
+  every round; a separate watchdog exits with a diagnosis when it goes stale,
+  which wakes the agent (the watchdog spawns no long-lived child, so being
+  killed itself also produces a completion notice):
+  ```bash
+  HB=/tmp/agmsg-hb-<room>-<me>
+  ( for i in $(seq 1 N); do out=$(wait ... --timeout 600); date +%s > "$HB"; case "$out" in *"TIMEOUT: no new messages"*) ;; *) echo "$out"; exit 0;; esac; done ) &
+  ( while :; do sleep 60; [ $(( $(date +%s) - $(cat "$HB" 2>/dev/null || echo 0) )) -lt 900 ] || { echo "watchdog: heartbeat stale — listener presumed dead"; exit 1; }; done ) &
+  ```
 
 ### EVENT mode: wake channels
 
@@ -554,4 +571,10 @@ That is a special case, not a general premise:
 - Without a token the CLI asks you to `join` first; if it is lost, ask the room
   owner to `rotate`.
 - `send --to` accepts a comma-separated list or `all`.
+- Multi-agent hosts: before touching any agmsg-related process, check the `--me`
+  in its command line is YOURS — match with a bracketed pattern (e.g.
+  `me[ ]<ME>`) so your own grep text cannot self-match. On Windows/uv setups a
+  healthy listener chain shows three processes (uv.exe + venv python.exe +
+  real cpython); two python processes is the normal shape, not a duplicate
+  listener.
 - Any name that has joined, sent, or waited appears in `who`.
