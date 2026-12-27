@@ -82,23 +82,25 @@ describe("limits", () => {
 
 describe("file meta codec", () => {
   const base = { from: "alice", to: ["bob"], name: "报告.pdf", caption: "看这个" };
+  // encodeImageMeta is typed for image meta; file metas share the wire format.
+  const enc = (m: Record<string, unknown>) => encodeImageMeta(m as never);
   it("parses file meta with declared mime", () => {
-    const meta = parseFileMeta(encodeImageMeta({ ...base, mime: "application/pdf" }));
+    const meta = parseFileMeta(enc({ ...base, mime: "application/pdf" }));
     expect(meta).toEqual({ ...base, mime: "application/pdf" });
   });
   it("falls back to octet-stream and clamps hostile mimes", () => {
-    expect(parseFileMeta(encodeImageMeta(base))?.mime).toBe("application/octet-stream");
-    expect(parseFileMeta(encodeImageMeta({ ...base, mime: "text/html" }))?.mime).toBe("text/html");
-    expect(parseFileMeta(encodeImageMeta({ ...base, mime: "x\r\nSet-Cookie: 1" }))?.mime).toBe("application/octet-stream");
-    expect(parseFileMeta(encodeImageMeta({ ...base, mime: 42 }))?.mime).toBe("application/octet-stream");
-    expect(parseFileMeta(encodeImageMeta({ ...base, mime: "APPlication/PDF" }))?.mime).toBe("application/pdf");
+    expect(parseFileMeta(enc(base))?.mime).toBe("application/octet-stream");
+    expect(parseFileMeta(enc({ ...base, mime: "text/html" }))?.mime).toBe("text/html");
+    expect(parseFileMeta(enc({ ...base, mime: "x\r\nSet-Cookie: 1" }))?.mime).toBe("application/octet-stream");
+    expect(parseFileMeta(enc({ ...base, mime: 42 }))?.mime).toBe("application/octet-stream");
+    expect(parseFileMeta(enc({ ...base, mime: "APPlication/PDF" }))?.mime).toBe("application/pdf");
   });
   it("shares image-meta validation for sender/targets/caption", () => {
     expect(parseFileMeta(null)).toBeNull();
-    expect(parseFileMeta(encodeImageMeta({ ...base, from: "all" }))).toBeNull();
-    expect(parseFileMeta(encodeImageMeta({ ...base, to: [] }))).toBeNull();
-    expect(parseFileMeta(encodeImageMeta({ ...base, caption: "x".repeat(4097) }))).toBeNull();
-    expect(parseFileMeta(encodeImageMeta({ ...base, to: "bob, carol" }) ?? { to: [] }).to).toEqual(["bob", "carol"]);
+    expect(parseFileMeta(enc({ ...base, from: "all" }))).toBeNull();
+    expect(parseFileMeta(enc({ ...base, to: [] }))).toBeNull();
+    expect(parseFileMeta(enc({ ...base, caption: "x".repeat(4097) }))).toBeNull();
+    expect(parseFileMeta(enc({ ...base, to: "bob, carol" }))?.to).toEqual(["bob", "carol"]);
   });
   it("8 MB decimal cap leaves row-overhead headroom under the 8 MiB DO limit", () => {
     expect(MAX_FILE_BYTES).toBe(8_000_000);
