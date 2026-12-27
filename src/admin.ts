@@ -953,24 +953,66 @@ export class Admin extends DurableObject<AppEnv> {
       if ((await this.roomOwner(room)) === null) return this.toolError("room not found");
       if (!isValidPeerName(principal)) return this.toolError("invalid principal");
       const stub = this.env.ROOM.get(this.env.ROOM.idFromName(room));
-      let ok = false;
-      try {
-        ok = await stub.verify(token);
-      } catch {
-        ok = false;
+      if (token) {
+        let ok = false;
+        try {
+          ok = await stub.verify(token);
+        } catch {
+          ok = false;
+        }
+        if (!ok) return this.toolError("invalid room token");
+        await stub.join(principal, "joined via MCP", "mcp");
+        await this.ensureGrant(principal, room, principal);
+        const allowText = await this.grantActive(principal, room, principal, true);
+        return this.toolOk({
+          joined: true,
+          room,
+          recipient: principal,
+          allow_text: allowText,
+          note: allowText
+            ? "event access includes message text (pre-granted)"
+            : "pointer-only event access granted; subscribe to room.messages_available for this room",
+        });
       }
-      if (!ok) return this.toolError("invalid room token");
-      await stub.join(principal, "joined via MCP", "mcp");
-      await this.ensureGrant(principal, room, principal);
+      // Tokenless rejoin: only possible while a grant for this principal/room
+      // still exists (first join or a pre-grant). Revoked access cannot come
+      // back this way.
+      // 无 token 重返：仅当 grant 仍存在；被撤权的回不来。
+      if (!(await this.resolveRecipient(principal, room, undefined))) {
+        return this.toolError("invite token required");
+      }
+      await stub.join(principal, "rejoined via MCP", "mcp");
       const allowText = await this.grantActive(principal, room, principal, true);
       return this.toolOk({
         joined: true,
+        rejoined: true,
         room,
         recipient: principal,
         allow_text: allowText,
         note: allowText
-          ? "event access includes message text (pre-granted)"
-          : "pointer-only event access granted; subscribe to room.messages_available for this room",
+          ? "rejoined on the existing grant; event access includes message text"
+          : "rejoined on the existing grant; subscribe to room.messages_available for this room",
+      });
+    }
+    if (name === "leave") {
+      const room = typeof args.room === "string" ? args.room.trim() : "";
+      if (!isValidRoomName(room)) return this.toolError("invalid room");
+      if ((await this.roomOwner(room)) === null) return this.toolError("room not found");
+      const recipient = await this.resolveRecipient(principal, room, args.recipient);
+      if (!recipient) return this.toolError("not authorized for this room/recipient");
+      // Stop deliveries first, then drop membership. The grant itself stays:
+      // leaving is reversible (join without a token), revoking is the owner's
+      // business via grant management.
+      // 先停投递再除名；grant 保留（leave 可逆），彻底断权归 grant 管理。
+      await this.dropSubscriptions(principal, room, recipient, false);
+      const stub = this.env.ROOM.get(this.env.ROOM.idFromName(room));
+      await stub.leave(recipient);
+      return this.toolOk({
+        left: true,
+        room,
+        recipient,
+        grant_kept: true,
+        note: "membership removed and event deliveries stopped; the grant remains, so join without a token to come back",
       });
     }
     return this.toolError(`unknown tool: ${name}`);

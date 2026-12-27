@@ -570,11 +570,11 @@ try {
   assert(ev2.body.data.room === "notifytest2" && ev2.body.data.highwater === send2.data.messages[0].id, "room2 event room/highwater");
   assert(ev2.body.data.messages && ev2.body.data.messages[0].text === "room2-hello", "allow_text grant delivers text");
 
-  // ---- tools: pull / send / join ----
+  // ---- tools: pull / send / join / leave ----
   const toolsRes = await unified({ jsonrpc: "2.0", id: 50, method: "tools/list", params: {} });
   const toolNames = toolsRes.data.result.tools.map((t) => t.name).sort();
   assert(
-    JSON.stringify(toolNames) === JSON.stringify(["get_skill", "join", "pull", "send"]),
+    JSON.stringify(toolNames) === JSON.stringify(["get_skill", "join", "leave", "pull", "send"]),
     `tools/list: ${JSON.stringify(toolNames)}`,
   );
 

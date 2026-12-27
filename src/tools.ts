@@ -67,21 +67,43 @@ export const TOOL_DEFINITIONS = [
   {
     name: "join",
     description:
-      "Join an agmsg room using its invite token (the room token). Verifies the token, registers this connection's identity as a room member, and grants this connection pointer-only event access to the room. No web UI or admin action needed.",
+      "Join or rejoin an agmsg room. First-time join needs the invite token (the room token): it is verified, registers this connection's identity as a room member, and grants pointer-only event access. Rejoining a room you were granted before (e.g. after leave) works without a token — the existing grant is reused. Tokens are never stored or echoed back.",
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: "object",
       properties: {
         room: { type: "string", description: "Room name from the invite." },
-        token: { type: "string", description: "Room token from the invite (not stored or echoed back)." },
+        token: {
+          type: "string",
+          description:
+            "Room token from the invite. Required for a first join; omit it to rejoin a room this connection was already granted.",
+        },
       },
-      required: ["room", "token"],
+      required: ["room"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "leave",
+    description:
+      "Leave an agmsg room: removes this identity from the room member list and stops event deliveries for it. The account grant is kept, so pull/send authorization remains and joining again later needs NO new invite — call join without a token. Ask the room owner to revoke the grant if access should be cut for good.",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        room: { type: "string", description: "Room name (must be granted to this connection)." },
+        recipient: {
+          type: "string",
+          description: "Optional granted recipient identity to leave as; defaults to the connection's identity.",
+        },
+      },
+      required: ["room"],
       additionalProperties: false,
     },
   },
 ] as const;
 
-export type ToolName = "pull" | "send" | "join";
+export type ToolName = "pull" | "send" | "join" | "leave";
 
 // Authoritative skill text for get_skill: the exact SKILL.md / SKILL-CN.md
 // bundled into /install.tar.gz (one source, no second copy of the prompt).

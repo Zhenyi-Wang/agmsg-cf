@@ -505,6 +505,39 @@ printf '%s' "$OFFLINE" | grep -q "TIMEOUT" && fail "wait printed TIMEOUT with ba
 TO=$("${CLI[@]}" wait --room clismoke --me cc-dev --timeout 2)
 printf '%s' "$TO" | grep -q "TIMEOUT" || fail "wait timeout message"
 
+echo "== mcp tools (account token path) =="
+# The account capability URL needs no OAuth: one principal, full tool set.
+ACCT=$("${CLI[@]}" account-token --principal probe-mcp)
+MCP_PATH=$(printf '%s' "$ACCT" | grep -o 'url=[^ ]*' | cut -d= -f2- | sed "s|^$BASE||")
+MTOK=$(python3 -c 'import json,os;print(json.load(open(os.environ["AGMSG_CF_CONFIG"]))["rooms"]["clismoke"]["token"])')
+mcp_call() {
+  curl -s --max-time 15 -X POST "$BASE$MCP_PATH" -H 'content-type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
+}
+# 1. First join needs the invite token
+#    tool result text is JSON-in-JSON, so quotes appear escaped; use `.` to
+#    match both `"key":true` and `\"key\":true`.
+R=$(mcp_call join "{\"room\":\"clismoke\",\"token\":\"$MTOK\"}")
+printf '%s' "$R" | grep -q 'joined.*:true' || fail "mcp join failed: $R"
+printf '%s' "$R" | grep -q 'rejoined' && fail "first join must not be a rejoin: $R"
+# 2. leave removes membership, keeps the grant, stops deliveries
+R=$(mcp_call leave '{"room":"clismoke"}')
+printf '%s' "$R" | grep -q 'left.*:true' || fail "mcp leave failed: $R"
+printf '%s' "$R" | grep -q 'grant_kept.*:true' || fail "leave must keep the grant: $R"
+curl -s "$BASE/api/rooms/clismoke/peers" -H "Authorization: Bearer $MTOK" | grep -q '"probe-mcp"' \
+  && fail "probe-mcp still a member after leave"
+# 3. pull/send authorization survives a leave (grant kept by design)
+R=$(mcp_call pull '{"room":"clismoke","after":0,"limit":5}')
+printf '%s' "$R" | grep -q 'not authorized' && fail "pull after leave must still work: $R"
+# 4. Tokenless rejoin works after leave
+R=$(mcp_call join '{"room":"clismoke"}')
+printf '%s' "$R" | grep -q 'rejoined.*:true' || fail "tokenless rejoin failed: $R"
+# 5. Tokenless join to an ungranted room is refused
+R=$(mcp_call join '{"room":"smoke"}')
+printf '%s' "$R" | grep -q 'invite token required' || fail "tokenless join to ungranted room must fail: $R"
+R=$(mcp_call leave '{"room":"clismoke"}')
+printf '%s' "$R" | grep -q 'left.*:true' || fail "mcp re-leave failed: $R"
+
 echo "== local backend =="
 python3 tests/test_local_store.py
 python3 tests/test_local_cli.py
