@@ -15,6 +15,7 @@ export interface PeerView {
   name: string;
   device: string;
   note: string;
+  emoji: string;
   online: boolean;
 }
 

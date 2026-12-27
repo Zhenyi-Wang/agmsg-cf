@@ -538,6 +538,39 @@ printf '%s' "$R" | grep -q 'invite token required' || fail "tokenless join to un
 R=$(mcp_call leave '{"room":"clismoke"}')
 printf '%s' "$R" | grep -q 'left.*:true' || fail "mcp re-leave failed: $R"
 
+echo "== avatar emojis =="
+# Assigned at first join, unique within the room, stable on rejoin.
+# 首次加入分配、房间内唯一、重连不变。
+EMOJIROOM_TOK=$(create_room_token "emojiroom")
+curl -s -X POST "$BASE/api/rooms/emojiroom/join" -H "Authorization: Bearer $EMOJIROOM_TOK" \
+  -H 'content-type: application/json' -d '{"name":"alice","device":"a"}' > /tmp/agmsg-emoji-a.json
+curl -s -X POST "$BASE/api/rooms/emojiroom/join" -H "Authorization: Bearer $EMOJIROOM_TOK" \
+  -H 'content-type: application/json' -d '{"name":"bob","device":"b"}' > /tmp/agmsg-emoji-b.json
+python3 - << 'PYEOF' || fail "avatar emoji check failed"
+import json, sys
+a = json.load(open("/tmp/agmsg-emoji-a.json"))
+b = json.load(open("/tmp/agmsg-emoji-b.json"))
+pa = {p["name"]: p for p in a["peers"]}
+pb = {p["name"]: p for p in b["peers"]}
+ea, eb = pa["alice"]["emoji"], pb["bob"]["emoji"]
+assert ea and eb, (pa, pb)
+assert ea != eb, f"duplicate emoji within room: {ea}"
+# consistent view across both responses
+assert pb["alice"]["emoji"] == ea, (pa, pb)
+open("/tmp/agmsg-emoji-val.txt", "w").write(ea)
+PYEOF
+# Same member rejoins (and after others joined): emoji must not change.
+curl -s -X POST "$BASE/api/rooms/emojiroom/join" -H "Authorization: Bearer $EMOJIROOM_TOK" \
+  -H 'content-type: application/json' -d '{"name":"alice","device":"a2"}' | python3 -c '
+import json, sys
+peers = json.load(sys.stdin)["peers"]
+ea = next(p["emoji"] for p in peers if p["name"] == "alice")
+want = open("/tmp/agmsg-emoji-val.txt").read()
+assert ea == want, f"alice emoji changed on rejoin: {ea!r} != {want!r}"
+print()
+' || fail "rejoin must keep the same emoji"
+[ "$(code -X DELETE "$BASE/api/rooms/emojiroom" -H "Authorization: Bearer $MASTER")" = "200" ] || fail "delete emojiroom"
+
 echo "== local backend =="
 python3 tests/test_local_store.py
 python3 tests/test_local_cli.py

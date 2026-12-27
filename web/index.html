@@ -604,6 +604,10 @@
   .av-6 { background: var(--av-6-bg); color: var(--av-6-fg); }
   .av-7 { background: var(--av-7-bg); color: var(--av-7-fg); }
   .msg.grouped .avatar { visibility: hidden; }
+  /* Emoji avatars render a touch smaller than initials and on a neutral tint. */
+  /* emoji 头像字号略小于字母，底色用中性浅色不抢色。 */
+  .avatar.avatar-emoji { font-size: 16px; font-weight: 400; background: var(--panel); }
+  .peer-emoji { margin-right: 6px; font-size: 14px; }
   .msg-body {
     min-width: 0;
     flex: 1;
@@ -1875,6 +1879,13 @@
     return first.toUpperCase();
   }
 
+  // Server-assigned avatar emoji from the latest peers snapshot.
+  // 从最近的 peers 快照取服务端分配的 emoji 头像。
+  function emojiFor(sender) {
+    const p = peersState.find((x) => x.name === sender);
+    return p && typeof p.emoji === "string" ? p.emoji : "";
+  }
+
   function formatDayKey(ts) {
     const d = new Date(Number(ts));
     if (Number.isNaN(d.getTime())) return "";
@@ -2655,7 +2666,12 @@
       const av = document.createElement("span");
       av.className = `avatar av-${avatarColorIndex(fromName)}`;
       av.setAttribute("aria-hidden", "true");
-      av.textContent = avatarInitial(fromName);
+      // Server-assigned avatar emoji when the member is known (peers carry it);
+      // fall back to the initial for members that already left.
+      // 在册成员显示服务端分配的 emoji 头像；已退出成员回落首字母。
+      const em = emojiFor(fromName);
+      av.textContent = em || avatarInitial(fromName);
+      if (em) av.classList.add("avatar-emoji");
       row.append(av);
     }
     const body = document.createElement("div");
@@ -2878,6 +2894,12 @@
       main.className = "peer-main";
       const top = document.createElement("div");
       top.className = "peer-top";
+      if (p.emoji) {
+        const av = document.createElement("span");
+        av.className = "peer-emoji";
+        av.textContent = p.emoji;
+        top.append(av);
+      }
       const label = document.createElement("span");
       label.className = "name";
       label.textContent = p.name;

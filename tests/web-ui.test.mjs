@@ -730,6 +730,40 @@ async function testAvatarsAndGroupingAndDmMerge() {
   assert(m2.classList.contains("grouped"), "second message 60s later from same sender/target must be .grouped");
   assert(!m3.classList.contains("grouped"), "third message 5 min later must not be .grouped");
 
+  // Avatar emojis: a ready frame whose peers carry emojis must drive both the
+  // message bubble avatar and the member list.
+  // 服务端分配的 emoji 头像要同时出现在消息气泡和成员列表。
+  ctx.sendWs({
+    type: "ready",
+    maxId: 3,
+    peers: [
+      { name: "alice", device: "", note: "", emoji: "🐸", online: true },
+      { name: "zhen", device: "", note: "", emoji: "🚀", online: true },
+    ],
+  });
+  ctx.sendWs({ type: "message", id: 4, from: "alice", to: "all", ts: base + 7 * 60_000, text: "emoji era", kind: "text" });
+  await flush();
+  const m4 = byId(4);
+  assert(m4, "expected message 4");
+  const av4 = m4.querySelector(".avatar");
+  assert(av4 && av4.textContent === "🐸", `alice avatar must show the assigned emoji, got '${av4 && av4.textContent}'`);
+  assert(av4 && av4.classList.contains("avatar-emoji"), "emoji avatar must carry .avatar-emoji");
+  const peerEm = doc.querySelector("#peers .peer-emoji");
+  assert(peerEm && peerEm.textContent === "🐸", `member list must show the peer emoji, got '${peerEm && peerEm.textContent}'`);
+  // Members without an emoji (old server / already left) fall back to initials.
+  ctx.sendWs({
+    type: "presence",
+    peers: [
+      { name: "alice", device: "", note: "", emoji: "", online: false },
+      { name: "zhen", device: "", note: "", emoji: "🚀", online: true },
+    ],
+  });
+  ctx.sendWs({ type: "message", id: 5, from: "alice", to: "all", ts: base + 8 * 60_000, text: "fallback", kind: "text" });
+  await flush();
+  const av5 = byId(5)?.querySelector(".avatar");
+  assert(av5 && av5.textContent === "A", `no-emoji member must fall back to the initial, got '${av5 && av5.textContent}'`);
+  assert(av5 && !av5.classList.contains("avatar-emoji"), "fallback avatar must not carry .avatar-emoji");
+
   // dmRows merge recomputation test:
   const T = base + 20 * 60_000;
   ctx.sendWs({ type: "message", id: 9, from: "alice", to: "bob", ts: T - 1000, text: "m1", kind: "text" });

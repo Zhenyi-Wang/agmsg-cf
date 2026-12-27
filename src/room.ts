@@ -48,6 +48,7 @@ import {
   type EventData,
   type EventMessage,
 } from "./notify";
+import { avatarEmojiFor } from "./emoji";
 import { APP_VERSION } from "./version";
 import type {
   AppEnv,
@@ -157,7 +158,8 @@ export class Room extends DurableObject<AppEnv> {
           name      TEXT PRIMARY KEY,
           device    TEXT NOT NULL DEFAULT '',
           note      TEXT NOT NULL DEFAULT '',
-          last_seen INTEGER NOT NULL DEFAULT 0
+          last_seen INTEGER NOT NULL DEFAULT 0,
+          emoji     TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS messages (
           id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,6 +225,10 @@ export class Room extends DurableObject<AppEnv> {
     // Rooms created before the device column existed / 早于 device 列的老房间补列
     try {
       this.ctx.storage.sql.exec("ALTER TABLE peers ADD COLUMN device TEXT NOT NULL DEFAULT ''");
+    } catch {}
+    // Rooms created before avatar emojis existed / 早于 emoji 头像的老房间补列
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE peers ADD COLUMN emoji TEXT NOT NULL DEFAULT ''");
     } catch {}
     // Rooms created before image messages existed / 早于图片消息的老房间补列
     try {
@@ -360,8 +366,23 @@ export class Room extends DurableObject<AppEnv> {
     device: string,
   ): Promise<{ maxId: number; instance: string; peers: PeerView[] }> {
     if (!isValidPeerName(name)) throw new Error("invalid peer name");
+    // Avatar emoji: assigned once at first join, kept on rejoin. Hash start +
+    // linear probe over emojis already taken in this room keeps it unique.
+    // emoji 头像只在首次加入时分配并存库：哈希起点 + 线性探测避开已占用，
+    // 同房间唯一；重连/重返一律沿用原值。
+    const existing = this.ctx.storage.sql
+      .exec<{ emoji: string }>("SELECT emoji FROM peers WHERE name = ?", name)
+      .toArray()[0];
+    let emoji = existing?.emoji ?? "";
+    if (!emoji) {
+      const taken = this.ctx.storage.sql
+        .exec<{ emoji: string }>("SELECT emoji FROM peers WHERE emoji != ''")
+        .toArray()
+        .map((r) => r.emoji);
+      emoji = avatarEmojiFor(name, taken);
+    }
     this.ctx.storage.sql.exec(
-      `INSERT INTO peers (name, device, note, last_seen) VALUES (?, ?, ?, ?)
+      `INSERT INTO peers (name, device, note, last_seen, emoji) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(name) DO UPDATE SET
          device = CASE WHEN excluded.device != '' THEN excluded.device ELSE peers.device END,
          note = excluded.note,
@@ -370,6 +391,7 @@ export class Room extends DurableObject<AppEnv> {
       device.slice(0, 40),
       note.slice(0, 200),
       Date.now(),
+      emoji,
     );
     return { maxId: this.maxId(), instance: this.instanceId(), peers: this.peerViews() };
   }
@@ -1849,14 +1871,15 @@ export class Room extends DurableObject<AppEnv> {
     const online = this.onlineNames();
     try {
       return this.ctx.storage.sql
-        .exec<{ name: string; device: string; note: string }>(
-          "SELECT name, device, note FROM peers ORDER BY name",
+        .exec<{ name: string; device: string; note: string; emoji: string }>(
+          "SELECT name, device, note, emoji FROM peers ORDER BY name",
         )
         .toArray()
         .map((p) => ({
           name: p.name,
           device: p.device,
           note: p.note,
+          emoji: p.emoji,
           online: online.has(p.name),
         }));
     } catch {
